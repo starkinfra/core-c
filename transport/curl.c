@@ -122,10 +122,28 @@ static struct curl_slist *buildHeaderList(const starkcore_headers *headers, int 
         list = grown;
     }
     /* libcurl would otherwise add "Expect: 100-continue" to larger bodies and
-       a form Content-Type to any body; the signed request has neither. */
-    list = curl_slist_append(list, "Expect:");
+       a form Content-Type to any body; the signed request has neither.
+
+       Through a temporary, exactly as the loop above does. Assigning the result
+       straight into list loses the whole built chain when curl_slist_append
+       returns NULL - it leaves its input untouched - and *failed stays 0, so the
+       caller went on to send the request with CURLOPT_HTTPHEADER set to NULL:
+       every Access-* header dropped, the body still on the wire, rc OK. */
+    {
+        struct curl_slist *grown = curl_slist_append(list, "Expect:");
+        if (grown == NULL) {
+            *failed = 1;
+            return list;
+        }
+        list = grown;
+    }
     if (headers == NULL || starkcore_headers_get(headers, "Content-Type") == NULL) {
-        list = curl_slist_append(list, "Content-Type: application/json");
+        struct curl_slist *grown = curl_slist_append(list, "Content-Type: application/json");
+        if (grown == NULL) {
+            *failed = 1;
+            return list;
+        }
+        list = grown;
     }
     return list;
 }
