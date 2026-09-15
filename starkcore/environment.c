@@ -9,7 +9,9 @@ int starkcore_abi_version(void)
 
 const char *starkcore_version(void)
 {
-    return "0.1.0";
+    /* One definition, in the public header: the Makefile reads the same line for
+       the soname, so a bumped version cannot reach the wire half-applied. */
+    return STARKCORE_VERSION;
 }
 
 void starkcore_free(void *pointer)

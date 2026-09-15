@@ -1,0 +1,97 @@
+Third-party notices
+===================
+
+libstarkcore.a and libstarkcore.dylib / libstarkcore.so are not a single work.
+Both embed the code below statically, so anyone who receives an artifact of this
+project receives these works too, and their notices travel with it. LICENSE
+covers the original Stark Infra work only.
+
+--------------------------------------------------------------------------------
+cJSON 1.7.18 - https://github.com/DaveGamble/cJSON
+
+Vendored under vendor/ and compiled into every artifact this project builds,
+with every public symbol renamed to starkcore_cJSON_* (see vendor/README).
+cJSON.c and cJSON.h are unmodified upstream source. Distributed under the MIT
+License:
+
+    Copyright (c) 2009-2017 Dave Gamble and cJSON contributors
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+    THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+libstarkecdsa - https://github.com/starkbank/ecdsa-c
+
+Linked statically into libstarkcore.dylib / libstarkcore.so, and required when
+linking libstarkcore.a. Copyright Stark Bank S.A., distributed under the MIT
+License; the full text is in that repository's LICENSE, and its own
+THIRD-PARTY-NOTICES covers what it in turn links.
+
+--------------------------------------------------------------------------------
+libsecp256k1 - https://github.com/bitcoin-core/secp256k1
+
+Linked dynamically, not vendored. Reached through libstarkecdsa; this project
+contains none of its source. Distributed under the MIT License:
+
+    Copyright (c) 2013 Pieter Wuille
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+    THE SOFTWARE.
+
+--------------------------------------------------------------------------------
+libcurl - https://curl.se/libcurl/
+
+Linked dynamically by the OPTIONAL transport only (libstarkcore_curl.a and
+libstarkcore_curl.dylib / .so). libstarkcore itself neither links nor requires
+it. Distributed under the curl license, an MIT/X derivative:
+
+    Copyright (c) 1996 - 2024, Daniel Stenberg, <daniel@haxx.se>, and many
+    contributors, see the THANKS file.
+
+    All rights reserved.
+
+    Permission to use, copy, modify, and distribute this software for any purpose
+    with or without fee is hereby granted, provided that the above copyright
+    notice and this permission notice appear in all copies.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF THIRD PARTY RIGHTS.
+    IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+    DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+    OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE
+    OR OTHER DEALINGS IN THE SOFTWARE.
+
+    Except as contained in this notice, the name of a copyright holder shall not
+    be used in advertising or otherwise to promote the sale, use or other dealings
+    in this Software without prior written authorization of the copyright holder.

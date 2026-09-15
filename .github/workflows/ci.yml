@@ -7,6 +7,22 @@ on:
 
 # core-c links libstarkecdsa from a sibling checkout, the same layout the
 # Makefile's ECDSA_PREFIX default expects on a developer machine.
+#
+# The ecdsa-c checkout is pinned to a tag rather than tracking `development`,
+# so a green build corresponds to a fixed dependency revision.
+#
+# NOTE: every job below is red until starkbank/ecdsa-c is public. The automatic
+# GITHUB_TOKEN is scoped to this repository and cannot read a different private
+# one, and a fork PR - the normal contribution path for a public repo - gets an
+# even more restricted token. Publish ecdsa-c before or together with core-c.
+env:
+  ECDSA_C_REF: v0.1.0
+  # The regenerate-and-diff job compares bytes, and the fixture stamps the
+  # interpreter that produced it, so the patch version is pinned too.
+  GENERATOR_PYTHON: "3.12.14"
+  CORE_PYTHON_VERSION: "0.7.0"
+  ECDSA_PYTHON_VERSION: "2.3.1"
+
 jobs:
   build:
     strategy:
@@ -22,14 +38,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: starkbank/ecdsa-c
-          ref: development
+          ref: ${{ env.ECDSA_C_REF }}
           path: starkbank/ecdsa-c
 
-      - name: Install libsecp256k1 and libcurl
+      - name: Install libsecp256k1, libcurl and a comma-decimal locale
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
             sudo apt-get update
-            sudo apt-get install -y libsecp256k1-dev libcurl4-openssl-dev valgrind
+            sudo apt-get install -y libsecp256k1-dev libcurl4-openssl-dev valgrind locales
+            # the locale regression group needs a real comma-decimal locale, or
+            # it prints a note and skips - which is how H3 and H4 stayed green
+            sudo sh -c 'echo "pt_BR.UTF-8 UTF-8" >> /etc/locale.gen'
+            sudo locale-gen
+            locale -a | grep -i pt_BR
           else
             brew install secp256k1
           fi
@@ -40,11 +61,16 @@ jobs:
       - name: Suite against core-python golden output
         run: make -C starkinfra/core-c test
 
-      - name: Shared library and export list
+      - name: Shared libraries and export lists
         run: make -C starkinfra/core-c check-exports
 
-      - name: libcurl transport
-        run: make -C starkinfra/core-c curl
+      - name: libcurl transport, linked and run against a loopback server
+        run: |
+          make -C starkinfra/core-c curl
+          make -C starkinfra/core-c test-curl
+
+      - name: Install into a staging prefix
+        run: make -C starkinfra/core-c install DESTDIR=/tmp/stage PREFIX=/usr/local
 
       - name: Address and undefined-behaviour sanitizers
         run: |
@@ -53,9 +79,88 @@ jobs:
             CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" \
             TEST_CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer"
 
+      - name: Fuzz corpus replay under the sanitizers
+        run: |
+          make -C starkinfra/core-c clean
+          make -C starkinfra/core-c fuzz-replay
+
       - name: Valgrind
         if: runner.os == 'Linux'
         run: |
           make -C starkinfra/core-c clean
           make -C starkinfra/core-c test
           cd starkinfra/core-c && valgrind --error-exitcode=1 --leak-check=full --errors-for-leak-kinds=definite ./tests/run
+
+  # A data race is not a memory error, so the asan job above cannot see the
+  # public-key cache race; and tsan cannot be combined with asan in one binary.
+  thread-sanitizer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: starkinfra/core-c
+
+      - uses: actions/checkout@v4
+        with:
+          repository: starkbank/ecdsa-c
+          ref: ${{ env.ECDSA_C_REF }}
+          path: starkbank/ecdsa-c
+
+      - name: Install libsecp256k1 and clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsecp256k1-dev clang
+
+      - name: Build ecdsa-c
+        run: make -C starkbank/ecdsa-c
+
+      - name: Public-key cache under concurrent verifiers
+        run: make -C starkinfra/core-c tsan CC=clang
+
+  # starkcoreJsonPythonDumpsSorted runs on webhook bytes before any signature
+  # has been accepted. Bounded so it gates a PR instead of blocking one.
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: starkinfra/core-c
+
+      - uses: actions/checkout@v4
+        with:
+          repository: starkbank/ecdsa-c
+          ref: ${{ env.ECDSA_C_REF }}
+          path: starkbank/ecdsa-c
+
+      - name: Install libsecp256k1 and clang
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsecp256k1-dev clang
+
+      - name: Build ecdsa-c
+        run: make -C starkbank/ecdsa-c
+
+      - name: libFuzzer over the JSON entry points
+        run: make -C starkinfra/core-c fuzz CC=clang FUZZ_SECONDS=60
+
+  # The whole parity claim rests on tests/fixtures/expected.json being genuine
+  # core-python output. This job regenerates it from the pinned releases on PyPI
+  # and fails on any diff, so no byte of it can be hand-edited unnoticed.
+  golden-fixture:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.GENERATOR_PYTHON }}
+
+      - name: Install the pinned core-python and ecdsa-python
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install \
+            "starkcore==${{ env.CORE_PYTHON_VERSION }}" \
+            "starkbank-ecdsa==${{ env.ECDSA_PYTHON_VERSION }}"
+
+      - name: Regenerate and diff
+        run: python tests/tools/generateExpected.py --check

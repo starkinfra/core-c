@@ -98,6 +98,11 @@ extern "C" {
 /* Bumped only when the layout or meaning of anything above changes. */
 #define STARKCORE_ABI_VERSION 1
 
+/* Release of the library itself, so a host can #if on it at compile time and
+   not only read starkcore_version() at run time. The Makefile parses this line
+   for the archive version and the ELF soname, so it is the single source. */
+#define STARKCORE_VERSION "0.1.0"
+
 /* ----------------------------------------------------------- enumerations */
 
 #define STARKCORE_HOST_BANK   0                 /* utils/host.py: service starkbank */
@@ -150,7 +155,7 @@ STARKCORE_API int STARKCORE_CALL starkcore_abi_version(void);
 /* Refuse to run if this differs from the STARKCORE_ABI_VERSION you compiled against. */
 
 STARKCORE_API const char * STARKCORE_CALL starkcore_version(void);
-/* Library version string, e.g. "0.1.0"; this is NOT the sdk_version in the User-Agent. */
+/* Library version string, always STARKCORE_VERSION; NOT the sdk_version in the User-Agent. */
 
 STARKCORE_API const char * STARKCORE_CALL starkcore_strerror(int code);
 /* Static English description of a return code; never NULL, never freed. */
