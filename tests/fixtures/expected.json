@@ -1,0 +1,307 @@
+{
+ "case": {
+  "camel_to_snake": {
+   "workspaceId": "workspace_id",
+   "boletoV2": "boleto_v_2",
+   "BoletoLog": "boleto_log",
+   "taxID": "tax_i_d",
+   "id": "id",
+   "ID": "i_d",
+   "transferV2Log": "transfer_v_2_log",
+   "a1B2": "a_1_b_2",
+   "alreadysnake": "alreadysnake",
+   "HTTPServer": "h_t_t_p_server",
+   "xY": "x_y"
+  },
+  "camel_to_kebab": {
+   "workspaceId": "workspace-id",
+   "boletoV2": "boleto-v-2",
+   "BoletoLog": "boleto-log",
+   "taxID": "tax-i-d",
+   "id": "id",
+   "ID": "i-d",
+   "transferV2Log": "transfer-v-2-log",
+   "a1B2": "a-1-b-2",
+   "alreadysnake": "alreadysnake",
+   "HTTPServer": "h-t-t-p-server",
+   "xY": "x-y"
+  },
+  "snake_to_camel": {
+   "tax_id": "taxId",
+   "tax_ID": "taxId",
+   "workspace_id": "workspaceId",
+   "id": "id",
+   "a_b_c": "aBC",
+   "credit_holder": "creditHolder",
+   "_leading": "Leading",
+   "double__under": "doubleUnder",
+   "trailing_": "trailing",
+   "a_b2c": "aB2C"
+  }
+ },
+ "api": {
+  "endpoint": {
+   "Boleto": "boleto",
+   "BoletoLog": "boleto/log",
+   "BoletoHolmes": "boleto-holmes",
+   "BoletoHolmesLog": "boleto-holmes/log",
+   "Invoice": "invoice",
+   "InvoicePullRequest": "invoice-pull-request",
+   "Transfer": "transfer",
+   "TransferLog": "transfer/log",
+   "EventAttempt": "event/attempt",
+   "Event": "event",
+   "DictKey": "dict-key",
+   "PaymentPreview": "payment-preview",
+   "IssuingHolder": "issuing-holder",
+   "CorporateCard": "corporate-card",
+   "Workspace": "workspace",
+   "Balance": "balance",
+   "Entity": "entity",
+   "Category": "category",
+   "Key": "key",
+   "Country": "country",
+   "Boy": "boy",
+   "Day": "day",
+   "Journey": "journey"
+  },
+  "last_name": {
+   "Boleto": "boleto",
+   "BoletoLog": "log",
+   "BoletoHolmes": "holmes",
+   "BoletoHolmesLog": "log",
+   "Invoice": "invoice",
+   "InvoicePullRequest": "request",
+   "Transfer": "transfer",
+   "TransferLog": "log",
+   "EventAttempt": "attempt",
+   "Event": "event",
+   "DictKey": "key",
+   "PaymentPreview": "preview",
+   "IssuingHolder": "holder",
+   "CorporateCard": "card",
+   "Workspace": "workspace",
+   "Balance": "balance",
+   "Entity": "entity",
+   "Category": "category",
+   "Key": "key",
+   "Country": "country",
+   "Boy": "boy",
+   "Day": "day",
+   "Journey": "journey"
+  },
+  "last_name_plural": {
+   "Boleto": "boletos",
+   "BoletoLog": "logs",
+   "BoletoHolmes": "holmes",
+   "BoletoHolmesLog": "logs",
+   "Invoice": "invoices",
+   "InvoicePullRequest": "requests",
+   "Transfer": "transfers",
+   "TransferLog": "logs",
+   "EventAttempt": "attempts",
+   "Event": "events",
+   "DictKey": "keys",
+   "PaymentPreview": "previews",
+   "IssuingHolder": "holders",
+   "CorporateCard": "cards",
+   "Workspace": "workspaces",
+   "Balance": "balances",
+   "Entity": "entities",
+   "Category": "categories",
+   "Key": "keys",
+   "Country": "countries",
+   "Boy": "boies",
+   "Day": "daies",
+   "Journey": "journeys"
+  }
+ },
+ "url": [
+  {
+   "query": {},
+   "encoded": ""
+  },
+  {
+   "query": {
+    "limit": 10
+   },
+   "encoded": "?limit=10"
+  },
+  {
+   "query": {
+    "limit": null,
+    "cursor": null
+   },
+   "encoded": ""
+  },
+  {
+   "query": {
+    "after": "2020-04-01",
+    "before": "2020-04-30"
+   },
+   "encoded": "?after=2020-04-01&before=2020-04-30"
+  },
+  {
+   "query": {
+    "tags": [
+     "john",
+     "smith"
+    ],
+    "ids": [
+     "1",
+     "2",
+     "3"
+    ]
+   },
+   "encoded": "?tags=john%2Csmith&ids=1%2C2%2C3"
+  },
+  {
+   "query": {
+    "expand": [
+     "rules",
+     "credit_holder"
+    ],
+    "limit": 100
+   },
+   "encoded": "?expand=rules%2CcreditHolder&limit=100"
+  },
+  {
+   "query": {
+    "is_delivered": true,
+    "is_valid": false
+   },
+   "encoded": "?isDelivered=True&isValid=False"
+  },
+  {
+   "query": {
+    "amount": 0,
+    "name": "a b&c=d/e?f~x.y-z_w",
+    "tax_id": "012.345.678-90"
+   },
+   "encoded": "?amount=0&name=a+b%26c%3Dd%2Fe%3Ff~x.y-z_w&taxId=012.345.678-90"
+  },
+  {
+   "query": {
+    "limit": 1
+   },
+   "encoded": "?limit=1"
+  },
+  {
+   "query": {
+    "cursor": "abc==",
+    "status": [
+     "created",
+     "paid"
+    ]
+   },
+   "encoded": "?cursor=abc%3D%3D&status=created%2Cpaid"
+  },
+  {
+   "query": {
+    "nested": [
+     [
+      "a",
+      "b"
+     ],
+     "c"
+    ],
+    "utf": "ção"
+   },
+   "encoded": "?nested=a%2Cb%2Cc&utf=%C3%A7%C3%A3o"
+  }
+ ],
+ "cast": [
+  {
+   "in": {
+    "tax_id": "012",
+    "amount": 100,
+    "none_field": null,
+    "nested": {
+     "due_date": "2020-01-01",
+     "inner_none": null,
+     "list": [
+      {
+       "a_b": 1,
+       "c": null
+      },
+      null,
+      2
+     ]
+    },
+    "flag": false,
+    "zero": 0,
+    "empty_str": ""
+   },
+   "out": {
+    "taxId": "012",
+    "amount": 100,
+    "nested": {
+     "dueDate": "2020-01-01",
+     "list": [
+      {
+       "aB": 1
+      },
+      null,
+      2
+     ]
+    },
+    "flag": false,
+    "zero": 0,
+    "emptyStr": ""
+   }
+  },
+  {
+   "in": {
+    "already": "x",
+    "Camel_Case": 1
+   },
+   "out": {
+    "already": "x",
+    "CamelCase": 1
+   }
+  }
+ ],
+ "access_ids": {
+  "project": "project/5656565656565656",
+  "organization": "organization/1234",
+  "organization_ws": "organization/1234/workspace/9999",
+  "marketplace_app": "marketplace-app/77",
+  "marketplace_app_auth": "marketplace-app-authorization/88"
+ },
+ "auth": {
+  "access_id": "project/5656565656565656",
+  "access_time": "1700000000.123456",
+  "body": "{\"amount\": 100, \"name\": \"Jon\"}",
+  "message": "project/5656565656565656:1700000000.123456:{\"amount\": 100, \"name\": \"Jon\"}",
+  "signature": "MEQCIBymD2BokJD+2i8aaGdhI/hBactNbKOyIUUn1il4Z2wSAiB8PnE6G8cA0I3xXZL27uoZFUK9+GqDhqgNR7g83X0zzw==",
+  "empty_body_message": "project/5656565656565656:1700000000.123456:"
+ },
+ "python_dumps": {
+  "payload": {
+   "amount": 100,
+   "name": "Jon",
+   "tags": [
+    "a",
+    "b"
+   ],
+   "nested": {
+    "x": 1.5
+   }
+  },
+  "dumps": "{\"amount\": 100, \"name\": \"Jon\", \"tags\": [\"a\", \"b\"], \"nested\": {\"x\": 1.5}}"
+ },
+ "normalized": [
+  {
+   "content": "{\"event\": {\"id\": \"1\", \"log\": {\"type\": \"created\"}}, \"b\": 2}",
+   "sorted": "{\"b\": 2, \"event\": {\"id\": \"1\", \"log\": {\"type\": \"created\"}}}"
+  },
+  {
+   "content": "{\"z\":1,\"a\":[3,2,{\"y\":null,\"x\":true}],\"m\":false,\"s\":\"ção\",\"f\":1.5,\"i\":-7,\"e\":1e21,\"big\":12345678901234567890,\"g\":100.0,\"h\":1e-7,\"k\":0.1,\"t\":\"tab\\tq\\\"b\\\\s/\"}",
+   "sorted": "{\"a\": [3, 2, {\"x\": true, \"y\": null}], \"big\": 12345678901234567890, \"e\": 1e+21, \"f\": 1.5, \"g\": 100.0, \"h\": 1e-07, \"i\": -7, \"k\": 0.1, \"m\": false, \"s\": \"\\u00e7\\u00e3o\", \"t\": \"tab\\tq\\\"b\\\\s/\", \"z\": 1}"
+  },
+  {
+   "content": "[{\"b\":1,\"a\":2},\"x\",1e15,1e16,-0.0,123456789012345680000]",
+   "sorted": "[{\"a\": 2, \"b\": 1}, \"x\", 1000000000000000.0, 1e+16, -0.0, 123456789012345680000]"
+  }
+ ]
+}

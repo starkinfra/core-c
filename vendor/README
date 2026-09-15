@@ -1,0 +1,14 @@
+cJSON, vendored verbatim.
+
+  upstream  https://github.com/DaveGamble/cJSON
+  tag       v1.7.18
+  license   MIT (cJSON-LICENSE)
+  sha256    75c51de8fa40ac9d7a99319c6330719bd692eb81c0a869265f3d4c682533f9b9  cJSON.c
+            0578cc29132912edbc88f83207a8fc76e5db3db0605497e909a9384ef3cc474b  cJSON.h
+
+cJSON.c and cJSON.h are unmodified. cjson_prefix.h is generated from cJSON.h
+and renames every public symbol to starkcore_cJSON_*, so a host that links its
+own cJSON cannot collide with ours. The build includes it ahead of cJSON.c.
+
+To upgrade: replace the two files at the new tag, update tag and hashes above,
+regenerate cjson_prefix.h, run make test.

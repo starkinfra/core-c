@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [development]
+  pull_request:
+
+# core-c links libstarkecdsa from a sibling checkout, the same layout the
+# Makefile's ECDSA_PREFIX default expects on a developer machine.
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: starkinfra/core-c
+
+      - uses: actions/checkout@v4
+        with:
+          repository: starkbank/ecdsa-c
+          ref: development
+          path: starkbank/ecdsa-c
+
+      - name: Install libsecp256k1 and libcurl
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get update
+            sudo apt-get install -y libsecp256k1-dev libcurl4-openssl-dev valgrind
+          else
+            brew install secp256k1
+          fi
+
+      - name: Build ecdsa-c
+        run: make -C starkbank/ecdsa-c
+
+      - name: Suite against core-python golden output
+        run: make -C starkinfra/core-c test
+
+      - name: Shared library and export list
+        run: make -C starkinfra/core-c check-exports
+
+      - name: libcurl transport
+        run: make -C starkinfra/core-c curl
+
+      - name: Address and undefined-behaviour sanitizers
+        run: |
+          make -C starkinfra/core-c clean
+          make -C starkinfra/core-c test \
+            CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" \
+            TEST_CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer"
+
+      - name: Valgrind
+        if: runner.os == 'Linux'
+        run: |
+          make -C starkinfra/core-c clean
+          make -C starkinfra/core-c test
+          cd starkinfra/core-c && valgrind --error-exitcode=1 --leak-check=full --errors-for-leak-kinds=definite ./tests/run
