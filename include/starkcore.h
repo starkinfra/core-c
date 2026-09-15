@@ -16,6 +16,30 @@
  *     optional curl transport. Signing works with no transport at all.
  *   - no global mutable state: everything hangs off a client handle, so two
  *     users, environments or hosts can be live in one process
+ *
+ * Threading contract
+ * ------------------
+ * There is no library-wide lock and no global state, so what may be shared is
+ * a property of each handle:
+ *
+ *   - starkcore_user and starkcore_client may be shared across threads. Both
+ *     are immutable once built, and the one piece of mutable state behind a
+ *     client - the cached Stark public key - is guarded by a lock the client
+ *     owns. Concurrent starkcore_parse_verify calls on one client are safe.
+ *   - starkcore_request, starkcore_response, starkcore_headers, starkcore_json,
+ *     starkcore_errors and starkcore_stream are single-owner. One thread builds
+ *     and frees each handle; two threads must not touch the same one, and a
+ *     stream in particular carries the page and cursor of an iteration in
+ *     progress.
+ *   - starkcore_parse_verify and starkcore_parse_public_key WRITE to the
+ *     client: they fetch and cache the public key, and a signature mismatch
+ *     makes them replace it. They take a const starkcore_client * because the
+ *     client itself is unchanged - the cache it points at is not - and they
+ *     take the cache lock for both the read and the replace.
+ *   - the client's setters (starkcore_client_set_*) are not locked. Configure a
+ *     client on one thread before publishing it to others.
+ *   - the host's starkcore_transport_fn must be reentrant, since several
+ *     threads may be inside it at once on one shared client.
  */
 
 #ifndef STARKCORE_H
@@ -440,7 +464,8 @@ STARKCORE_API int STARKCORE_CALL starkcore_parse_and_verify(const starkcore_clie
 
 STARKCORE_API int STARKCORE_CALL starkcore_parse_public_key(const starkcore_client *client, int refresh, char **out_pem, starkcore_errors **errors);
 /* Stark's public key PEM from GET /public-key?limit=1, cached per client unless refresh is
-   nonzero. Exposed so a host can pre-warm or pin it. */
+   nonzero. Exposed so a host can pre-warm or pin it. Writes the client's cache under its
+   lock, so concurrent calls on one client are safe; see the threading contract above. */
 
 /* ------------------------------------------------------ api and casing */
 

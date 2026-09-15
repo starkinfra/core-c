@@ -8,10 +8,29 @@
 #define STARKCORE_INTERNAL_H
 
 #include <stddef.h>
+#if !defined(_WIN32)
+#include <pthread.h>
+#endif
 #include "starkcore.h"
 #include "starkecdsa.h"
 #include "cjson_prefix.h"
 #include "cJSON.h"
+
+/* utils/lock.c. On Win32 the single void* has the layout of an RTL_SRWLOCK,
+   which keeps windows.h out of every translation unit. */
+#if defined(_WIN32)
+typedef struct {
+    void *slim;
+} StarkcoreLock;
+#else
+typedef struct {
+    pthread_mutex_t mutex;
+} StarkcoreLock;
+#endif
+
+int starkcoreLockInit(StarkcoreLock *lock);
+void starkcoreLockAcquire(StarkcoreLock *lock);
+void starkcoreLockRelease(StarkcoreLock *lock);
 
 #define STARKCORE_USER_PROJECT 0
 #define STARKCORE_USER_ORGANIZATION 1
@@ -30,9 +49,12 @@ struct starkcore_user {
 };
 
 /* Lives behind the const client so a read-only handle can still warm its
-   cache: the client is immutable, the cache it points to is not. */
+   cache: the client is immutable, the cache it points to is not. The lock is
+   held across both the read-copy and the free-replace, so a webhook that
+   forces a key refresh cannot free the PEM another thread is copying. */
 typedef struct {
     char *publicKeyPem;
+    StarkcoreLock lock;
 } StarkcoreCache;
 
 struct starkcore_client {
