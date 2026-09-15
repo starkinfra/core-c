@@ -573,7 +573,9 @@ STARKCORE_API int STARKCORE_CALL starkcore_json_set_json(starkcore_json *object,
 /* Sets or replaces a member with a nested document; TAKES OWNERSHIP of value. */
 
 STARKCORE_API int STARKCORE_CALL starkcore_json_append(starkcore_json *array, starkcore_json *value);
-/* Appends to an array; TAKES OWNERSHIP of value. */
+/* Appends to an array; TAKES OWNERSHIP of value, on failure as well as on success, so one
+   error handler serves this and starkcore_json_set_json alike. The single exception is
+   value == array, which is refused and left alone because the caller still owns it. */
 
 STARKCORE_API int STARKCORE_CALL starkcore_json_clone(const starkcore_json *json, starkcore_json **out);
 /* Deep copy, so a borrowed stream entity can outlive its page. */

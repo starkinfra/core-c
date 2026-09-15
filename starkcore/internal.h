@@ -125,9 +125,12 @@ char *starkcoreStrndup(const char *string, size_t length);
 int starkcoreAppend(char **buffer, size_t *length, size_t *capacity, const char *bytes, size_t count);
 int starkcoreAppendString(char **buffer, size_t *length, size_t *capacity, const char *string);
 
-/* utils/number.c: locale-independent formatting */
+/* utils/number.c: locale-independent formatting, parsing and scrubbing */
 int starkcoreFormatNumberPython(double value, char *out, size_t capacity);
+int starkcoreParseNumberPython(const char *text, size_t length, double *out);
 int starkcoreIsIntegral(double value);
+int starkcoreFormatIntegral(double value, char *out, size_t capacity);
+void starkcoreScrub(void *memory, size_t length);
 
 /* utils/json.c */
 int starkcoreJsonPythonDumpsSorted(const char *text, size_t length, char **out, size_t *outLength);

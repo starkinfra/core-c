@@ -178,12 +178,21 @@ void starkcore_user_free(starkcore_user *user)
     if (user == NULL) {
         return;
     }
+    /* The only long-lived plaintext copy of the customer's signing key. A plain
+       memset before a free is the construct CWE-14 and CERT MSC06-C describe as
+       deletable: the object's lifetime ends at the free, so a compiler may drop
+       the store. starkcoreScrub writes through a volatile pointer, which is an
+       access to a volatile object and cannot be dropped.
+
+       Not starkecdsa_free_secret: this is core-c's own malloc, and releasing it
+       through the other library would cross C runtimes on Windows. */
     if (user->pem != NULL) {
-        memset(user->pem, 0, strlen(user->pem));
+        starkcoreScrub(user->pem, strlen(user->pem));
     }
     starkecdsa_private_key_free(user->key);
     free(user->id);
     free(user->pem);
+    user->pem = NULL;
     free(user->workspaceId);
     free(user->authorizationId);
     free(user->accessId);

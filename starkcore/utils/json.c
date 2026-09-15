@@ -235,10 +235,23 @@ int starkcore_json_set_json(starkcore_json *object, const char *key, starkcore_j
 int starkcore_json_append(starkcore_json *array, starkcore_json *value)
 {
     cJSON *node = STARKCORE_TO_CJSON(array);
-    if (node == NULL || value == NULL || !cJSON_IsArray(node)) {
+    cJSON *item = STARKCORE_TO_CJSON(value);
+    if (item == NULL) {
         return STARKCORE_ERROR_ARGUMENT;
     }
-    if (!cJSON_AddItemToArray(node, STARKCORE_TO_CJSON(value))) {
+    /* Appending an array to itself is the one failure where value must survive:
+       it is the same handle as array, which the caller still owns. */
+    if (item == node) {
+        return STARKCORE_ERROR_ARGUMENT;
+    }
+    /* Ownership transfers on the failing paths too, exactly as set_json does
+       through setMember, so one error handler is correct for both. */
+    if (node == NULL || !cJSON_IsArray(node)) {
+        cJSON_Delete(item);
+        return STARKCORE_ERROR_ARGUMENT;
+    }
+    if (!cJSON_AddItemToArray(node, item)) {
+        cJSON_Delete(item);
         return STARKCORE_ERROR_MEMORY;
     }
     return STARKCORE_OK;
@@ -291,8 +304,11 @@ typedef struct {
 } Reader;
 
 typedef struct {
-    char *key;       /* decoded */
-    size_t start;    /* value token span in the original text */
+    char *key;         /* decoded; may contain NUL, so the length travels with it */
+    size_t keyLength;
+    int order;         /* position in the input, so the sort is total and the
+                          last of a repeated key can be identified */
+    size_t start;      /* value token span in the original text */
     size_t end;
 } Member;
 
@@ -417,6 +433,58 @@ static int decodeString(Reader *reader, char **out, size_t *outLength)
     return STARKCORE_ERROR_ENCODING;
 }
 
+static int isContinuation(const char *text, size_t textLength, size_t index)
+{
+    return index < textLength && ((unsigned char)text[index] & 0xc0) == 0x80;
+}
+
+/*
+ * One UTF-8 sequence to a code point, strictly.
+ *
+ * The decoder this replaces dispatched on the lead byte alone, so a truncated,
+ * overlong or out-of-range sequence silently produced *some* code point. That
+ * made the mapping many-to-one, and the only caller is the signature fallback:
+ * two different bodies normalizing onto the same text means bytes that were
+ * never signed verify against a signature over bytes that were.
+ *
+ * Surrogates ARE accepted, because that is what python does: json.loads decodes
+ * bytes with the surrogatepass error handler, so "\xed\xa0\x80" becomes U+D800
+ * and dumps re-emits it as "\ud800". Everything else CPython rejects is
+ * rejected here: bad continuation bytes, overlong forms, lead bytes above 0xf4
+ * and code points above U+10FFFF.
+ */
+static int decodeUtf8(const char *text, size_t textLength, size_t index, unsigned int *codePoint, size_t *width)
+{
+    unsigned char byte = (unsigned char)text[index];
+    if (byte < 0x80) {
+        *codePoint = byte;
+        *width = 1;
+        return STARKCORE_OK;
+    }
+    if ((byte & 0xe0) == 0xc0 && isContinuation(text, textLength, index + 1)) {
+        *codePoint = ((unsigned int)(byte & 0x1f) << 6) | (unsigned int)((unsigned char)text[index + 1] & 0x3f);
+        *width = 2;
+        return *codePoint < 0x80 ? STARKCORE_ERROR_ENCODING : STARKCORE_OK;
+    }
+    if ((byte & 0xf0) == 0xe0 && isContinuation(text, textLength, index + 1) && isContinuation(text, textLength, index + 2)) {
+        *codePoint = ((unsigned int)(byte & 0x0f) << 12) | ((unsigned int)((unsigned char)text[index + 1] & 0x3f) << 6)
+                   | (unsigned int)((unsigned char)text[index + 2] & 0x3f);
+        *width = 3;
+        return *codePoint < 0x800 ? STARKCORE_ERROR_ENCODING : STARKCORE_OK;
+    }
+    if ((byte & 0xf8) == 0xf0 && isContinuation(text, textLength, index + 1)
+        && isContinuation(text, textLength, index + 2) && isContinuation(text, textLength, index + 3)) {
+        *codePoint = ((unsigned int)(byte & 0x07) << 18) | ((unsigned int)((unsigned char)text[index + 1] & 0x3f) << 12)
+                   | ((unsigned int)((unsigned char)text[index + 2] & 0x3f) << 6) | (unsigned int)((unsigned char)text[index + 3] & 0x3f);
+        *width = 4;
+        if (*codePoint < 0x10000 || *codePoint > 0x10ffff) {
+            return STARKCORE_ERROR_ENCODING;
+        }
+        return STARKCORE_OK;
+    }
+    return STARKCORE_ERROR_ENCODING;
+}
+
 /* python json.dumps of a str with ensure_ascii=True */
 static int emitPythonString(const char *text, size_t textLength, char **out, size_t *length, size_t *capacity)
 {
@@ -425,26 +493,10 @@ static int emitPythonString(const char *text, size_t textLength, char **out, siz
     int status = starkcoreAppend(out, length, capacity, "\"", 1);
     if (status != STARKCORE_OK) { return status; }
     while (index < textLength) {
-        unsigned char byte = (unsigned char)text[index];
         unsigned int codePoint;
         size_t width;
-        if (byte < 0x80) {
-            codePoint = byte;
-            width = 1;
-        } else if ((byte & 0xe0) == 0xc0 && index + 1 < textLength) {
-            codePoint = ((unsigned int)(byte & 0x1f) << 6) | (unsigned int)((unsigned char)text[index + 1] & 0x3f);
-            width = 2;
-        } else if ((byte & 0xf0) == 0xe0 && index + 2 < textLength) {
-            codePoint = ((unsigned int)(byte & 0x0f) << 12) | ((unsigned int)((unsigned char)text[index + 1] & 0x3f) << 6)
-                      | (unsigned int)((unsigned char)text[index + 2] & 0x3f);
-            width = 3;
-        } else if ((byte & 0xf8) == 0xf0 && index + 3 < textLength) {
-            codePoint = ((unsigned int)(byte & 0x07) << 18) | ((unsigned int)((unsigned char)text[index + 1] & 0x3f) << 12)
-                      | ((unsigned int)((unsigned char)text[index + 2] & 0x3f) << 6) | (unsigned int)((unsigned char)text[index + 3] & 0x3f);
-            width = 4;
-        } else {
-            return STARKCORE_ERROR_ENCODING;
-        }
+        status = decodeUtf8(text, textLength, index, &codePoint, &width);
+        if (status != STARKCORE_OK) { return status; }
         index += width;
         if (codePoint == '"') { status = starkcoreAppend(out, length, capacity, "\\\"", 2); }
         else if (codePoint == '\\') { status = starkcoreAppend(out, length, capacity, "\\\\", 2); }
@@ -453,17 +505,14 @@ static int emitPythonString(const char *text, size_t textLength, char **out, siz
         else if (codePoint == '\t') { status = starkcoreAppend(out, length, capacity, "\\t", 2); }
         else if (codePoint == '\b') { status = starkcoreAppend(out, length, capacity, "\\b", 2); }
         else if (codePoint == '\f') { status = starkcoreAppend(out, length, capacity, "\\f", 2); }
+        /* ESCAPE_ASCII is ([\\"]|[^ -~]), so everything above '~' is escaped -
+           U+007F included, which the C encoder used to pass through raw. */
         else if (codePoint < 0x20 || (codePoint > 0x7e && codePoint < 0x10000)) {
             char escaped[6];
             escaped[0] = '\\'; escaped[1] = 'u';
             escaped[2] = hex[(codePoint >> 12) & 0xf]; escaped[3] = hex[(codePoint >> 8) & 0xf];
             escaped[4] = hex[(codePoint >> 4) & 0xf]; escaped[5] = hex[codePoint & 0xf];
-            if (codePoint == 0x7f) {
-                char raw = (char)0x7f;
-                status = starkcoreAppend(out, length, capacity, &raw, 1);
-            } else {
-                status = starkcoreAppend(out, length, capacity, escaped, 6);
-            }
+            status = starkcoreAppend(out, length, capacity, escaped, 6);
         } else if (codePoint >= 0x10000) {
             unsigned int offset = codePoint - 0x10000;
             unsigned int high = 0xd800 + (offset >> 10);
@@ -544,9 +593,32 @@ static int skipValue(Reader *reader, int depth)
     }
 }
 
+/*
+ * python sorts dict keys by code point, and UTF-8 byte order is code point
+ * order, so a byte compare over the decoded key is the same ordering - but it
+ * has to be memcmp over the decoded length, because a key may legitimately
+ * contain U+0000 and strcmp would stop there.
+ *
+ * The input position breaks ties. qsort is not stable, and the emit step needs
+ * to know which of several equal keys came last: python builds a dict, so a
+ * repeated key keeps the last value.
+ */
 static int compareMembers(const void *left, const void *right)
 {
-    return strcmp(((const Member *)left)->key, ((const Member *)right)->key);
+    const Member *first = (const Member *)left;
+    const Member *second = (const Member *)right;
+    size_t shortest = first->keyLength < second->keyLength ? first->keyLength : second->keyLength;
+    int difference = shortest == 0 ? 0 : memcmp(first->key, second->key, shortest);
+    if (difference != 0) {
+        return difference;
+    }
+    if (first->keyLength != second->keyLength) {
+        return first->keyLength < second->keyLength ? -1 : 1;
+    }
+    if (first->order == second->order) {
+        return 0;
+    }
+    return first->order < second->order ? -1 : 1;
 }
 
 static int emitNumber(const char *token, size_t tokenLength, char **out, size_t *length, size_t *capacity)
@@ -567,15 +639,14 @@ static int emitNumber(const char *token, size_t tokenLength, char **out, size_t 
         return starkcoreAppend(out, length, capacity, token, tokenLength);
     }
     {
-        char copy[64];
         char formatted[64];
         double value;
-        if (tokenLength >= sizeof(copy)) {
+        /* Not strtod: the token spells its radix '.' as JSON requires, and
+           strtod reads LC_NUMERIC's separator instead, truncating "1.5" to 1
+           under pt_BR and silently signing or rejecting the wrong bytes. */
+        if (starkcoreParseNumberPython(token, tokenLength, &value) != STARKCORE_OK) {
             return STARKCORE_ERROR_ENCODING;
         }
-        memcpy(copy, token, tokenLength);
-        copy[tokenLength] = '\0';
-        value = strtod(copy, NULL);
         if (starkcoreFormatNumberPython(value, formatted, sizeof(formatted)) != STARKCORE_OK) {
             return STARKCORE_ERROR_INTERNAL;
         }
@@ -648,8 +719,7 @@ static int emit(Reader *reader, char **out, size_t *length, size_t *capacity, in
                 capacityMembers = next;
             }
             {
-                size_t keyLength = 0;
-                status = decodeString(reader, &members[count].key, &keyLength);
+                status = decodeString(reader, &members[count].key, &members[count].keyLength);
                 if (status != STARKCORE_OK) { break; }
                 skipSpace(reader);
                 if (reader->position >= reader->length || reader->text[reader->position] != ':') {
@@ -659,6 +729,7 @@ static int emit(Reader *reader, char **out, size_t *length, size_t *capacity, in
                 }
                 reader->position++;
                 skipSpace(reader);
+                members[count].order = count;
                 members[count].start = reader->position;
                 status = skipValue(reader, depth + 1);
                 if (status != STARKCORE_OK) { free(members[count].key); break; }
@@ -667,12 +738,22 @@ static int emit(Reader *reader, char **out, size_t *length, size_t *capacity, in
             }
         }
         if (status == STARKCORE_OK) {
+            int emitted = 0;
             qsort(members, (size_t)count, sizeof(Member), compareMembers);
             status = starkcoreAppend(out, length, capacity, "{", 1);
             for (index = 0; status == STARKCORE_OK && index < count; index++) {
                 Reader inner;
-                if (index > 0) { status = starkcoreAppend(out, length, capacity, ", ", 2); }
-                if (status == STARKCORE_OK) { status = emitPythonString(members[index].key, strlen(members[index].key), out, length, capacity); }
+                /* json.loads builds a dict, so only the last of a repeated key
+                   survives. The sort put equal keys in input order, so any
+                   member followed by an equal key is one python discarded. */
+                if (index + 1 < count && members[index].keyLength == members[index + 1].keyLength
+                    && (members[index].keyLength == 0
+                        || memcmp(members[index].key, members[index + 1].key, members[index].keyLength) == 0)) {
+                    continue;
+                }
+                if (emitted > 0) { status = starkcoreAppend(out, length, capacity, ", ", 2); }
+                emitted++;
+                if (status == STARKCORE_OK) { status = emitPythonString(members[index].key, members[index].keyLength, out, length, capacity); }
                 if (status == STARKCORE_OK) { status = starkcoreAppend(out, length, capacity, ": ", 2); }
                 inner.text = reader->text;
                 inner.length = members[index].end;

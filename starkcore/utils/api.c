@@ -218,7 +218,13 @@ int starkcore_api_uncast(const starkcore_json *json, starkcore_json **out)
             cJSON_Delete(object);
             return STARKCORE_ERROR_MEMORY;
         }
-        cJSON_AddItemToObject(object, snake, copy);
+        /* python dict comprehension: two camel keys can snake to one name, and
+           the later value wins. castNode already handles the mirror image. */
+        if (cJSON_GetObjectItemCaseSensitive(object, snake) != NULL) {
+            cJSON_ReplaceItemInObjectCaseSensitive(object, snake, copy);
+        } else {
+            cJSON_AddItemToObject(object, snake, copy);
+        }
         free(snake);
     }
     *out = STARKCORE_FROM_CJSON(object);
