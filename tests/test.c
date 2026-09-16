@@ -996,6 +996,55 @@ static void testUtf8(void)
         starkcore_free(signature);
     }
 
+    /*
+     * The same rule for a member the last-wins collapse throws away. Validating
+     * per emitted string was positional: a duplicate key is skipped before its
+     * value is ever emitted, so the bytes inside it were parsed, walked and
+     * never looked at. python decodes the whole byte string in json.loads
+     * before it builds any dict, so one bad sequence anywhere rejects the whole
+     * document - the discarded member included. Every content below made
+     * starkcore_parse_verify return OK for a document core-python refuses to
+     * decode, which is the one direction this library may never take.
+     */
+    {
+        /* {label, content presented, python-dumps text signed} */
+        static const char *discarded[][3] = {
+            { "in a discarded duplicate's string value",
+              "{\"x\":\"\xcd\",\"x\":2}",              "{\"x\": 2}" },
+            { "nested inside a discarded duplicate's array",
+              "{\"x\":[[\"\xcd\"]],\"x\":2}",          "{\"x\": 2}" },
+            { "in a discarded duplicate's nested object key",
+              "{\"x\":{\"\xff\":\"\xfe\"},\"x\":2}",    "{\"x\": 2}" },
+            { "in either of two discarded duplicates",
+              "{\"x\":\"\xcd\",\"x\":\"\xfe\",\"x\":2}", "{\"x\": 2}" }
+        };
+        /* the collapse itself is python-normative and must survive the scan */
+        static const char *parity[][3] = {
+            { "a valid discarded duplicate still collapses last-wins",
+              "{\"x\":\"AAAA\",\"x\":2}",               "{\"x\": 2}" },
+            { "two equal duplicates still collapse to one",
+              "{\"x\":2,\"x\":2}",                      "{\"x\": 2}" }
+        };
+
+        for (index = 0; index < (int)(sizeof(discarded) / sizeof(discarded[0])); index++) {
+            const char *content = discarded[index][1];
+            char *signature = signWithFixtureKey(discarded[index][2]);
+            char name[192];
+            snprintf(name, sizeof(name), "malformed UTF-8 %s is rejected", discarded[index][0]);
+            check(name, starkcore_parse_verify(client, content, strlen(content), signature, &errors) == STARKCORE_ERROR_SIGNATURE, NULL);
+            starkcore_free(signature);
+        }
+
+        for (index = 0; index < (int)(sizeof(parity) / sizeof(parity[0])); index++) {
+            const char *content = parity[index][1];
+            char *signature = signWithFixtureKey(parity[index][2]);
+            char name[192];
+            snprintf(name, sizeof(name), "%s", parity[index][0]);
+            check(name, starkcore_parse_verify(client, content, strlen(content), signature, &errors) == STARKCORE_OK, content);
+            starkcore_free(signature);
+        }
+    }
+
     /* the end-to-end forgery the review demonstrated: parse_and_verify handed the
        caller TAMPERED bytes because verify had said OK */
     {

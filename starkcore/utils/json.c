@@ -807,6 +807,29 @@ int starkcoreJsonPythonDumpsSorted(const char *text, size_t length, char **out, 
     }
     cJSON_Delete(validated);
 
+    /*
+     * The whole document, not just the strings that get emitted.
+     *
+     * python reaches json.loads with bytes, and json.loads decodes them in one
+     * shot - s.decode(detect_encoding(s), "surrogatepass") - before it builds
+     * any dict. So a bad sequence anywhere rejects the document, including
+     * inside a duplicate member the last-wins collapse below discards without
+     * ever emitting it. Validating only per emitted string was positional and
+     * therefore strictly more permissive than the reference on the one path
+     * that decides whether a webhook is authentic.
+     */
+    {
+        size_t scan = 0;
+        while (scan < length) {
+            unsigned int codePoint;
+            size_t width;
+            if (decodeUtf8(text, length, scan, &codePoint, &width) != STARKCORE_OK) {
+                return STARKCORE_ERROR_ENCODING;
+            }
+            scan += width;
+        }
+    }
+
     reader.text = text;
     reader.length = length;
     reader.position = 0;
