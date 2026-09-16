@@ -383,6 +383,21 @@ static int decodeString(Reader *reader, char **out, size_t *outLength)
             return STARKCORE_OK;
         }
         if (character != '\\') {
+            /*
+             * loads(content) in _is_signature_valid is strict=True, the
+             * default, and CPython's py_scanstring raises "Invalid control
+             * character" on a raw byte below 0x20. cJSON accepts all 32, so
+             * this was the last place C returned OK for a document
+             * core-python refuses to load. The check sits on the raw byte
+             * rather than on the decoded code point, so the escaped forms
+             * a genuine event may legitimately carry still pass.
+             *
+             * One site, three positions: this function decodes keys, string
+             * values and the strings skipValue walks inside a member the
+             * last-wins collapse discards, so the check cannot go positional
+             * the way the emitter's UTF-8 validation did.
+             */
+            if ((unsigned char)character < 0x20) { free(buffer); return STARKCORE_ERROR_ENCODING; }
             status = starkcoreAppend(&buffer, &length, &capacity, &character, 1);
             if (status != STARKCORE_OK) { free(buffer); return status; }
             continue;
@@ -534,6 +549,91 @@ static int emitPythonString(const char *text, size_t textLength, char **out, siz
     return starkcoreAppend(out, length, capacity, "\"", 1);
 }
 
+static int isDigitByte(char character)
+{
+    return character >= '0' && character <= '9';
+}
+
+/*
+ * python's scanner matches NUMBER_RE and raises JSONDecodeError on anything
+ * else:  -?(0|[1-9]\d*)(\.\d+)?([eE][-+]?\d+)?
+ *
+ * cJSON's pre-validation is looser - it accepts a leading zero ("00", "0123")
+ * and a bare trailing radix ("1.", "1.e5") - and the tokenizer only splits on
+ * a delimiter, so emitNumber used to trust tokens json.loads refuses. The
+ * integer path then emitted them VERBATIM, printing bytes python could never
+ * produce ("{"a": 00}"), and the float path printed a value python never
+ * computed. The grammar below admits every token python admits, so nothing a
+ * genuine event can carry is narrowed.
+ */
+static int isPythonNumberToken(const char *token, size_t tokenLength)
+{
+    size_t index = 0;
+    size_t start;
+
+    if (index < tokenLength && token[index] == '-') { index++; }
+    if (index >= tokenLength || !isDigitByte(token[index])) { return 0; }
+
+    start = index;
+    while (index < tokenLength && isDigitByte(token[index])) { index++; }
+    /* a lone 0, or [1-9] then any digits: "00" and "0123" are exactly the
+       tokens cJSON accepts and python does not */
+    if (token[start] == '0' && index - start != 1) { return 0; }
+
+    if (index < tokenLength && token[index] == '.') {
+        index++;
+        start = index;
+        while (index < tokenLength && isDigitByte(token[index])) { index++; }
+        if (index == start) { return 0; }
+    }
+    if (index < tokenLength && (token[index] == 'e' || token[index] == 'E')) {
+        index++;
+        if (index < tokenLength && (token[index] == '+' || token[index] == '-')) { index++; }
+        start = index;
+        while (index < tokenLength && isDigitByte(token[index])) { index++; }
+        if (index == start) { return 0; }
+    }
+    return index == tokenLength;
+}
+
+static int isLiteralToken(const char *token, size_t tokenLength)
+{
+    if (tokenLength == 4 && strncmp(token, "true", 4) == 0) { return 1; }
+    if (tokenLength == 5 && strncmp(token, "false", 5) == 0) { return 1; }
+    if (tokenLength == 4 && strncmp(token, "null", 4) == 0) { return 1; }
+    return 0;
+}
+
+/*
+ * The one place a literal-or-number token is isolated and judged, for both the
+ * emitting pass and the skipping pass.
+ *
+ * It has to be one place. json.loads scans the WHOLE document before it builds
+ * any dict, so a token it refuses rejects the document even when the member
+ * holding it is a duplicate the last-wins collapse throws away and never emits.
+ * Validating only where a token gets PRINTED was positional in exactly the way
+ * the per-emitted-string UTF-8 check was: {"x":0.,"x":1e-5} normalized fine
+ * while python raised, because "0." was walked by skipValue and never reached
+ * emitNumber.
+ */
+static int readToken(Reader *reader, const char **token, size_t *tokenLength)
+{
+    size_t start = reader->position;
+    while (reader->position < reader->length) {
+        char character = reader->text[reader->position];
+        if (character == ',' || character == '}' || character == ']' || character == ' '
+            || character == '\t' || character == '\n' || character == '\r') {
+            break;
+        }
+        reader->position++;
+    }
+    *token = reader->text + start;
+    *tokenLength = reader->position - start;
+    if (isLiteralToken(*token, *tokenLength)) { return STARKCORE_OK; }
+    if (isPythonNumberToken(*token, *tokenLength)) { return STARKCORE_OK; }
+    return STARKCORE_ERROR_ENCODING;
+}
+
 /* Advance past one value without emitting; returns its span. */
 static int skipValue(Reader *reader, int depth)
 {
@@ -580,16 +680,12 @@ static int skipValue(Reader *reader, int depth)
                 return STARKCORE_ERROR_ENCODING;
             }
         }
-        /* literal or number: runs until a delimiter */
-        while (reader->position < reader->length) {
-            character = reader->text[reader->position];
-            if (character == ',' || character == '}' || character == ']' || character == ' '
-                || character == '\t' || character == '\n' || character == '\r') {
-                break;
-            }
-            reader->position++;
+        /* literal or number, judged by the same rule the emitting pass uses */
+        {
+            const char *token = NULL;
+            size_t tokenLength = 0;
+            return readToken(reader, &token, &tokenLength);
         }
-        return STARKCORE_OK;
     }
 }
 
@@ -621,6 +717,8 @@ static int compareMembers(const void *left, const void *right)
     return first->order < second->order ? -1 : 1;
 }
 
+/* The token has already been judged by readToken, so this only has to split it
+   the way python does: int or float. */
 static int emitNumber(const char *token, size_t tokenLength, char **out, size_t *length, size_t *capacity)
 {
     size_t index;
@@ -769,21 +867,16 @@ static int emit(Reader *reader, char **out, size_t *length, size_t *capacity, in
 
     /* literal or number */
     {
-        size_t start = reader->position;
-        size_t tokenLength;
-        while (reader->position < reader->length) {
-            character = reader->text[reader->position];
-            if (character == ',' || character == '}' || character == ']' || character == ' '
-                || character == '\t' || character == '\n' || character == '\r') {
-                break;
-            }
-            reader->position++;
-        }
-        tokenLength = reader->position - start;
-        if (tokenLength == 4 && strncmp(reader->text + start, "true", 4) == 0) { return starkcoreAppend(out, length, capacity, "true", 4); }
-        if (tokenLength == 5 && strncmp(reader->text + start, "false", 5) == 0) { return starkcoreAppend(out, length, capacity, "false", 5); }
-        if (tokenLength == 4 && strncmp(reader->text + start, "null", 4) == 0) { return starkcoreAppend(out, length, capacity, "null", 4); }
-        return emitNumber(reader->text + start, tokenLength, out, length, capacity);
+        const char *token = NULL;
+        size_t tokenLength = 0;
+        int status = readToken(reader, &token, &tokenLength);
+        if (status != STARKCORE_OK) { return status; }
+        /* readToken admitted only a literal or a NUMBER_RE token and rejects an
+           empty one, so the first byte already says which literal this is */
+        if (token[0] == 't') { return starkcoreAppend(out, length, capacity, "true", 4); }
+        if (token[0] == 'f') { return starkcoreAppend(out, length, capacity, "false", 5); }
+        if (token[0] == 'n') { return starkcoreAppend(out, length, capacity, "null", 4); }
+        return emitNumber(token, tokenLength, out, length, capacity);
     }
 }
 

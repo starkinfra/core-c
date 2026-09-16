@@ -932,6 +932,25 @@ static void testLocale(void)
 /* ------------------------------------------------- strict UTF-8 on verify */
 
 /*
+ * The escape emitPythonString prints for a raw control byte. A signature over
+ * that text is what made the raw form verify, so the tests below sign exactly
+ * it and then require the raw form to be refused.
+ */
+static void controlEscape(int byte, char *out)
+{
+    static const char hex[] = "0123456789abcdef";
+    if (byte == '\b') { strcpy(out, "\\b"); return; }
+    if (byte == '\t') { strcpy(out, "\\t"); return; }
+    if (byte == '\n') { strcpy(out, "\\n"); return; }
+    if (byte == '\f') { strcpy(out, "\\f"); return; }
+    if (byte == '\r') { strcpy(out, "\\r"); return; }
+    out[0] = '\\'; out[1] = 'u'; out[2] = '0'; out[3] = '0';
+    out[4] = hex[(byte >> 4) & 0xf];
+    out[5] = hex[byte & 0xf];
+    out[6] = '\0';
+}
+
+/*
  * H2. emitPythonString dispatched on the lead byte alone, so a truncated,
  * overlong or out-of-range sequence still produced some code point. The mapping
  * was many-to-one and its only caller is the signature fallback, so bytes that
@@ -1055,6 +1074,181 @@ static void testUtf8(void)
               && out == NULL, NULL);
         starkcore_free(signature);
         starkcore_json_free(out);
+    }
+
+    /*
+     * Same rule, the other scanner. loads(content) in _is_signature_valid runs
+     * with the DEFAULT strict=True, and CPython's py_scanstring raises
+     * "Invalid control character" on a raw byte below 0x20. cJSON accepts all
+     * 32 of them, so decodeString copied them through and emitPythonString
+     * escaped them: C returned OK - printing an escape python could not have
+     * produced - for 64 documents core-python refuses to load at all. Strictly
+     * more permissive than the reference on the path that decides whether a
+     * webhook is authentic, which is the one direction this library may never
+     * take, and it falsified the README's own fail-closed claim.
+     */
+    {
+        int byte;
+        for (byte = 0; byte < 0x20; byte++) {
+            char escape[8];
+            char signedText[32];
+            char content[16];
+            char *signature;
+            char name[160];
+
+            controlEscape(byte, escape);
+
+            /* string value position */
+            memcpy(content, "{\"a\":\"", 6);
+            content[6] = (char)byte;
+            content[7] = '"';
+            content[8] = '}';
+            snprintf(signedText, sizeof(signedText), "{\"a\": \"%s\"}", escape);
+            signature = signWithFixtureKey(signedText);
+            snprintf(name, sizeof(name), "raw control byte 0x%02x in a string value is rejected", byte);
+            check(name, starkcore_parse_verify(client, content, 9, signature, &errors) == STARKCORE_ERROR_SIGNATURE, signedText);
+            starkcore_free(signature);
+
+            /* key position - one check site in decodeString covers both */
+            memcpy(content, "{\"", 2);
+            content[2] = (char)byte;
+            content[3] = '"';
+            content[4] = ':';
+            content[5] = '1';
+            content[6] = '}';
+            snprintf(signedText, sizeof(signedText), "{\"%s\": 1}", escape);
+            signature = signWithFixtureKey(signedText);
+            snprintf(name, sizeof(name), "raw control byte 0x%02x in a key is rejected", byte);
+            check(name, starkcore_parse_verify(client, content, 7, signature, &errors) == STARKCORE_ERROR_SIGNATURE, signedText);
+            starkcore_free(signature);
+        }
+    }
+
+    /*
+     * The ESCAPED forms are what python accepts, and they must keep verifying
+     * byte-for-byte: the check belongs on the raw byte, not on the code point,
+     * or the fix would reject every \u0000-\u001f escape a genuine event may
+     * legitimately carry. Each signed text below was measured against
+     * dumps(loads(content), sort_keys=True) on CPython 3.12.14.
+     */
+    {
+        static const char *escaped[][2] = {
+            { "{\"a\":\"\\u0001\"}",  "{\"a\": \"\\u0001\"}" },
+            { "{\"a\":\"\\n\"}",      "{\"a\": \"\\n\"}" },
+            { "{\"a\":\"\\u0000\"}",  "{\"a\": \"\\u0000\"}" },
+            { "{\"a\":\"\\u001f\"}",  "{\"a\": \"\\u001f\"}" },
+            { "{\"a\":\"\\t\"}",      "{\"a\": \"\\t\"}" },
+            { "{\"\\u0001\":1}",      "{\"\\u0001\": 1}" },
+            { "{\"\\u0000\":1}",      "{\"\\u0000\": 1}" }
+        };
+        for (index = 0; index < (int)(sizeof(escaped) / sizeof(escaped[0])); index++) {
+            const char *content = escaped[index][0];
+            char *signature = signWithFixtureKey(escaped[index][1]);
+            char name[192];
+            snprintf(name, sizeof(name), "the escaped form still verifies against %s", escaped[index][1]);
+            check(name, starkcore_parse_verify(client, content, strlen(content), signature, &errors) == STARKCORE_OK, content);
+            starkcore_free(signature);
+        }
+    }
+
+    /*
+     * The same defect class in the number tokenizer. python's scanner matches
+     * NUMBER_RE = -?(0|[1-9]\d*)(\.\d+)?([eE][-+]?\d+)? and raises on anything
+     * else; cJSON accepts a leading zero and a bare trailing radix, and
+     * emitNumber trusted whatever the tokenizer isolated. So C accepted eight
+     * documents json.loads refuses - and the integer path emitted "00" and
+     * "0123" verbatim, bytes python could never print.
+     */
+    {
+        /* {content presented, python-dumps text C used to emit for it} */
+        static const char *badTokens[][2] = {
+            { "{\"a\":00}",    "{\"a\": 00}" },
+            { "{\"a\":01}",    "{\"a\": 01}" },
+            { "{\"a\":-00}",   "{\"a\": -00}" },
+            { "{\"a\":007}",   "{\"a\": 007}" },
+            { "{\"a\":0123}",  "{\"a\": 0123}" },
+            { "{\"a\":1.}",    "{\"a\": 1.0}" },
+            { "{\"a\":-1.}",   "{\"a\": -1.0}" },
+            { "{\"a\":1.e5}",  "{\"a\": 100000.0}" }
+        };
+        /* every token the grammar admits, pinned to python's own output so the
+           validation cannot quietly narrow what a genuine event may carry */
+        static const char *goodTokens[][2] = {
+            { "{\"a\":1e400}",                        "{\"a\": Infinity}" },
+            { "{\"a\":-0}",                           "{\"a\": 0}" },
+            { "{\"a\":-0.0}",                         "{\"a\": -0.0}" },
+            { "{\"a\":1E2}",                          "{\"a\": 100.0}" },
+            { "{\"a\":1e+2}",                         "{\"a\": 100.0}" },
+            { "{\"a\":1e-5}",                         "{\"a\": 1e-05}" },
+            { "{\"a\":-1.25E-10}",                    "{\"a\": -1.25e-10}" },
+            { "{\"a\":0}",                            "{\"a\": 0}" },
+            { "{\"a\":0.0}",                          "{\"a\": 0.0}" },
+            { "{\"a\":123456789012345678901234567890}", "{\"a\": 123456789012345678901234567890}" }
+        };
+
+        for (index = 0; index < (int)(sizeof(badTokens) / sizeof(badTokens[0])); index++) {
+            const char *content = badTokens[index][0];
+            char *signature = signWithFixtureKey(badTokens[index][1]);
+            char name[192];
+            snprintf(name, sizeof(name), "the number token in %s is rejected", content);
+            check(name, starkcore_parse_verify(client, content, strlen(content), signature, &errors) == STARKCORE_ERROR_SIGNATURE, badTokens[index][1]);
+            starkcore_free(signature);
+        }
+
+        for (index = 0; index < (int)(sizeof(goodTokens) / sizeof(goodTokens[0])); index++) {
+            const char *content = goodTokens[index][0];
+            char *signature = signWithFixtureKey(goodTokens[index][1]);
+            char name[192];
+            snprintf(name, sizeof(name), "%s still normalizes to %s", content, goodTokens[index][1]);
+            check(name, starkcore_parse_verify(client, content, strlen(content), signature, &errors) == STARKCORE_OK, goodTokens[index][1]);
+            starkcore_free(signature);
+        }
+    }
+
+    /*
+     * And the same token rule in the positions skipValue walks. A 20000-document
+     * differential against core-python found these after the per-emit check
+     * landed: a bad token inside a duplicate member the last-wins collapse
+     * discards was never handed to emitNumber, so C still accepted 31 documents
+     * json.loads refuses. python scans the whole document before it builds any
+     * dict, so the judgement has to live in the one place a token is isolated -
+     * which is why readToken exists and both passes go through it.
+     */
+    {
+        /* {content presented, python-dumps text C used to emit for it} */
+        static const char *discardedTokens[][2] = {
+            { "{\"x\":0.,\"x\":1e-5}",              "{\"x\": 1e-05}" },
+            { "{\"x\":00,\"x\":\"a\"}",             "{\"x\": \"a\"}" },
+            { "{\"a\":01,\"a\":1.25e-10}",          "{\"a\": 1.25e-10}" },
+            { "{\"x\":1.e5,\"x\":[]}",              "{\"x\": []}" },
+            { "{\"b\":[00],\"b\":{\"a\":0}}",       "{\"b\": {\"a\": 0}}" },
+            { "{\"x\":{\"x\":007,\"x\":1}}",        "{\"x\": {\"x\": 1}}" },
+            { "{\"x\":-00,\"b\":[],\"x\":\"e\"}",   "{\"b\": [], \"x\": \"e\"}" },
+            { "{\"\":0123,\"\":true}",              "{\"\": true}" }
+        };
+        /* the collapse itself stays python-normative through the same path */
+        static const char *collapseParity[][2] = {
+            { "{\"x\":1e-5,\"x\":0.5}",             "{\"x\": 0.5}" },
+            { "{\"x\":[0.5],\"x\":{\"a\":1}}",      "{\"x\": {\"a\": 1}}" }
+        };
+
+        for (index = 0; index < (int)(sizeof(discardedTokens) / sizeof(discardedTokens[0])); index++) {
+            const char *content = discardedTokens[index][0];
+            char *signature = signWithFixtureKey(discardedTokens[index][1]);
+            char name[192];
+            snprintf(name, sizeof(name), "a bad number token in a discarded duplicate rejects %s", content);
+            check(name, starkcore_parse_verify(client, content, strlen(content), signature, &errors) == STARKCORE_ERROR_SIGNATURE, discardedTokens[index][1]);
+            starkcore_free(signature);
+        }
+
+        for (index = 0; index < (int)(sizeof(collapseParity) / sizeof(collapseParity[0])); index++) {
+            const char *content = collapseParity[index][0];
+            char *signature = signWithFixtureKey(collapseParity[index][1]);
+            char name[192];
+            snprintf(name, sizeof(name), "%s still collapses to %s", content, collapseParity[index][1]);
+            check(name, starkcore_parse_verify(client, content, strlen(content), signature, &errors) == STARKCORE_OK, collapseParity[index][1]);
+            starkcore_free(signature);
+        }
     }
 
     starkcore_client_free(client);
