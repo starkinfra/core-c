@@ -1,221 +1,150 @@
 {
- "case": {
-  "camel_to_snake": {
-   "workspaceId": "workspace_id",
-   "boletoV2": "boleto_v_2",
-   "BoletoLog": "boleto_log",
-   "taxID": "tax_i_d",
-   "id": "id",
-   "ID": "i_d",
-   "transferV2Log": "transfer_v_2_log",
-   "a1B2": "a_1_b_2",
-   "alreadysnake": "alreadysnake",
-   "HTTPServer": "h_t_t_p_server",
-   "xY": "x_y"
-  },
-  "camel_to_kebab": {
-   "workspaceId": "workspace-id",
-   "boletoV2": "boleto-v-2",
-   "BoletoLog": "boleto-log",
-   "taxID": "tax-i-d",
-   "id": "id",
-   "ID": "i-d",
-   "transferV2Log": "transfer-v-2-log",
-   "a1B2": "a-1-b-2",
-   "alreadysnake": "alreadysnake",
-   "HTTPServer": "h-t-t-p-server",
-   "xY": "x-y"
-  },
-  "snake_to_camel": {
-   "tax_id": "taxId",
-   "tax_ID": "taxId",
-   "workspace_id": "workspaceId",
-   "id": "id",
-   "a_b_c": "aBC",
-   "credit_holder": "creditHolder",
-   "_leading": "Leading",
-   "double__under": "doubleUnder",
-   "trailing_": "trailing",
-   "a_b2c": "aB2C"
-  }
+ "_generator": {
+  "core_python_version": "0.7.0",
+  "ecdsa_python_version": "2.3.1",
+  "indent": 1,
+  "python_version": "3.12.14",
+  "script": "tests/tools/generateExpected.py",
+  "sort_keys": true
+ },
+ "access_ids": {
+  "marketplace_app": "marketplace-app/77",
+  "marketplace_app_auth": "marketplace-app-authorization/88",
+  "organization": "organization/1234",
+  "organization_ws": "organization/1234/workspace/9999",
+  "project": "project/5656565656565656"
  },
  "api": {
   "endpoint": {
+   "Balance": "balance",
    "Boleto": "boleto",
-   "BoletoLog": "boleto/log",
    "BoletoHolmes": "boleto-holmes",
    "BoletoHolmesLog": "boleto-holmes/log",
+   "BoletoLog": "boleto/log",
+   "Boy": "boy",
+   "Category": "category",
+   "CorporateCard": "corporate-card",
+   "Country": "country",
+   "Day": "day",
+   "DictKey": "dict-key",
+   "Entity": "entity",
+   "Event": "event",
+   "EventAttempt": "event/attempt",
    "Invoice": "invoice",
    "InvoicePullRequest": "invoice-pull-request",
+   "IssuingHolder": "issuing-holder",
+   "Journey": "journey",
+   "Key": "key",
+   "PaymentPreview": "payment-preview",
    "Transfer": "transfer",
    "TransferLog": "transfer/log",
-   "EventAttempt": "event/attempt",
-   "Event": "event",
-   "DictKey": "dict-key",
-   "PaymentPreview": "payment-preview",
-   "IssuingHolder": "issuing-holder",
-   "CorporateCard": "corporate-card",
-   "Workspace": "workspace",
-   "Balance": "balance",
-   "Entity": "entity",
-   "Category": "category",
-   "Key": "key",
-   "Country": "country",
-   "Boy": "boy",
-   "Day": "day",
-   "Journey": "journey"
+   "Workspace": "workspace"
   },
   "last_name": {
+   "Balance": "balance",
    "Boleto": "boleto",
-   "BoletoLog": "log",
    "BoletoHolmes": "holmes",
    "BoletoHolmesLog": "log",
+   "BoletoLog": "log",
+   "Boy": "boy",
+   "Category": "category",
+   "CorporateCard": "card",
+   "Country": "country",
+   "Day": "day",
+   "DictKey": "key",
+   "Entity": "entity",
+   "Event": "event",
+   "EventAttempt": "attempt",
    "Invoice": "invoice",
    "InvoicePullRequest": "request",
+   "IssuingHolder": "holder",
+   "Journey": "journey",
+   "Key": "key",
+   "PaymentPreview": "preview",
    "Transfer": "transfer",
    "TransferLog": "log",
-   "EventAttempt": "attempt",
-   "Event": "event",
-   "DictKey": "key",
-   "PaymentPreview": "preview",
-   "IssuingHolder": "holder",
-   "CorporateCard": "card",
-   "Workspace": "workspace",
-   "Balance": "balance",
-   "Entity": "entity",
-   "Category": "category",
-   "Key": "key",
-   "Country": "country",
-   "Boy": "boy",
-   "Day": "day",
-   "Journey": "journey"
+   "Workspace": "workspace"
   },
   "last_name_plural": {
+   "Balance": "balances",
    "Boleto": "boletos",
-   "BoletoLog": "logs",
    "BoletoHolmes": "holmes",
    "BoletoHolmesLog": "logs",
+   "BoletoLog": "logs",
+   "Boy": "boies",
+   "Category": "categories",
+   "CorporateCard": "cards",
+   "Country": "countries",
+   "Day": "daies",
+   "DictKey": "keys",
+   "Entity": "entities",
+   "Event": "events",
+   "EventAttempt": "attempts",
    "Invoice": "invoices",
    "InvoicePullRequest": "requests",
+   "IssuingHolder": "holders",
+   "Journey": "journeys",
+   "Key": "keys",
+   "PaymentPreview": "previews",
    "Transfer": "transfers",
    "TransferLog": "logs",
-   "EventAttempt": "attempts",
-   "Event": "events",
-   "DictKey": "keys",
-   "PaymentPreview": "previews",
-   "IssuingHolder": "holders",
-   "CorporateCard": "cards",
-   "Workspace": "workspaces",
-   "Balance": "balances",
-   "Entity": "entities",
-   "Category": "categories",
-   "Key": "keys",
-   "Country": "countries",
-   "Boy": "boies",
-   "Day": "daies",
-   "Journey": "journeys"
+   "Workspace": "workspaces"
   }
  },
- "url": [
-  {
-   "query": {},
-   "encoded": ""
+ "auth": {
+  "access_id": "project/5656565656565656",
+  "access_time": "1700000000.123456",
+  "body": "{\"amount\": 100, \"name\": \"Jon\"}",
+  "empty_body_message": "project/5656565656565656:1700000000.123456:",
+  "message": "project/5656565656565656:1700000000.123456:{\"amount\": 100, \"name\": \"Jon\"}",
+  "signature": "MEQCIBymD2BokJD+2i8aaGdhI/hBactNbKOyIUUn1il4Z2wSAiB8PnE6G8cA0I3xXZL27uoZFUK9+GqDhqgNR7g83X0zzw=="
+ },
+ "case": {
+  "camel_to_kebab": {
+   "BoletoLog": "boleto-log",
+   "HTTPServer": "h-t-t-p-server",
+   "ID": "i-d",
+   "a1B2": "a-1-b-2",
+   "alreadysnake": "alreadysnake",
+   "boletoV2": "boleto-v-2",
+   "id": "id",
+   "taxID": "tax-i-d",
+   "transferV2Log": "transfer-v-2-log",
+   "workspaceId": "workspace-id",
+   "xY": "x-y"
   },
-  {
-   "query": {
-    "limit": 10
-   },
-   "encoded": "?limit=10"
+  "camel_to_snake": {
+   "BoletoLog": "boleto_log",
+   "HTTPServer": "h_t_t_p_server",
+   "ID": "i_d",
+   "a1B2": "a_1_b_2",
+   "alreadysnake": "alreadysnake",
+   "boletoV2": "boleto_v_2",
+   "id": "id",
+   "taxID": "tax_i_d",
+   "transferV2Log": "transfer_v_2_log",
+   "workspaceId": "workspace_id",
+   "xY": "x_y"
   },
-  {
-   "query": {
-    "limit": null,
-    "cursor": null
-   },
-   "encoded": ""
-  },
-  {
-   "query": {
-    "after": "2020-04-01",
-    "before": "2020-04-30"
-   },
-   "encoded": "?after=2020-04-01&before=2020-04-30"
-  },
-  {
-   "query": {
-    "tags": [
-     "john",
-     "smith"
-    ],
-    "ids": [
-     "1",
-     "2",
-     "3"
-    ]
-   },
-   "encoded": "?tags=john%2Csmith&ids=1%2C2%2C3"
-  },
-  {
-   "query": {
-    "expand": [
-     "rules",
-     "credit_holder"
-    ],
-    "limit": 100
-   },
-   "encoded": "?expand=rules%2CcreditHolder&limit=100"
-  },
-  {
-   "query": {
-    "is_delivered": true,
-    "is_valid": false
-   },
-   "encoded": "?isDelivered=True&isValid=False"
-  },
-  {
-   "query": {
-    "amount": 0,
-    "name": "a b&c=d/e?f~x.y-z_w",
-    "tax_id": "012.345.678-90"
-   },
-   "encoded": "?amount=0&name=a+b%26c%3Dd%2Fe%3Ff~x.y-z_w&taxId=012.345.678-90"
-  },
-  {
-   "query": {
-    "limit": 1
-   },
-   "encoded": "?limit=1"
-  },
-  {
-   "query": {
-    "cursor": "abc==",
-    "status": [
-     "created",
-     "paid"
-    ]
-   },
-   "encoded": "?cursor=abc%3D%3D&status=created%2Cpaid"
-  },
-  {
-   "query": {
-    "nested": [
-     [
-      "a",
-      "b"
-     ],
-     "c"
-    ],
-    "utf": "ção"
-   },
-   "encoded": "?nested=a%2Cb%2Cc&utf=%C3%A7%C3%A3o"
+  "snake_to_camel": {
+   "_leading": "Leading",
+   "a_b2c": "aB2C",
+   "a_b_c": "aBC",
+   "credit_holder": "creditHolder",
+   "double__under": "doubleUnder",
+   "id": "id",
+   "tax_ID": "taxId",
+   "tax_id": "taxId",
+   "trailing_": "trailing",
+   "workspace_id": "workspaceId"
   }
- ],
+ },
  "cast": [
   {
    "in": {
-    "tax_id": "012",
     "amount": 100,
-    "none_field": null,
+    "empty_str": "",
+    "flag": false,
     "nested": {
      "due_date": "2020-01-01",
      "inner_none": null,
@@ -228,13 +157,14 @@
       2
      ]
     },
-    "flag": false,
-    "zero": 0,
-    "empty_str": ""
+    "none_field": null,
+    "tax_id": "012",
+    "zero": 0
    },
    "out": {
-    "taxId": "012",
     "amount": 100,
+    "emptyStr": "",
+    "flag": false,
     "nested": {
      "dueDate": "2020-01-01",
      "list": [
@@ -245,63 +175,288 @@
       2
      ]
     },
-    "flag": false,
-    "zero": 0,
-    "emptyStr": ""
+    "taxId": "012",
+    "zero": 0
    }
   },
   {
    "in": {
-    "already": "x",
-    "Camel_Case": 1
+    "Camel_Case": 1,
+    "already": "x"
    },
    "out": {
-    "already": "x",
-    "CamelCase": 1
+    "CamelCase": 1,
+    "already": "x"
    }
   }
  ],
- "access_ids": {
-  "project": "project/5656565656565656",
-  "organization": "organization/1234",
-  "organization_ws": "organization/1234/workspace/9999",
-  "marketplace_app": "marketplace-app/77",
-  "marketplace_app_auth": "marketplace-app-authorization/88"
- },
- "auth": {
-  "access_id": "project/5656565656565656",
-  "access_time": "1700000000.123456",
-  "body": "{\"amount\": 100, \"name\": \"Jon\"}",
-  "message": "project/5656565656565656:1700000000.123456:{\"amount\": 100, \"name\": \"Jon\"}",
-  "signature": "MEQCIBymD2BokJD+2i8aaGdhI/hBactNbKOyIUUn1il4Z2wSAiB8PnE6G8cA0I3xXZL27uoZFUK9+GqDhqgNR7g83X0zzw==",
-  "empty_body_message": "project/5656565656565656:1700000000.123456:"
- },
- "python_dumps": {
-  "payload": {
-   "amount": 100,
-   "name": "Jon",
-   "tags": [
-    "a",
-    "b"
-   ],
-   "nested": {
-    "x": 1.5
-   }
-  },
-  "dumps": "{\"amount\": 100, \"name\": \"Jon\", \"tags\": [\"a\", \"b\"], \"nested\": {\"x\": 1.5}}"
- },
  "normalized": [
   {
    "content": "{\"event\": {\"id\": \"1\", \"log\": {\"type\": \"created\"}}, \"b\": 2}",
    "sorted": "{\"b\": 2, \"event\": {\"id\": \"1\", \"log\": {\"type\": \"created\"}}}"
   },
   {
-   "content": "{\"z\":1,\"a\":[3,2,{\"y\":null,\"x\":true}],\"m\":false,\"s\":\"ção\",\"f\":1.5,\"i\":-7,\"e\":1e21,\"big\":12345678901234567890,\"g\":100.0,\"h\":1e-7,\"k\":0.1,\"t\":\"tab\\tq\\\"b\\\\s/\"}",
+   "content": "{\"z\":1,\"a\":[3,2,{\"y\":null,\"x\":true}],\"m\":false,\"s\":\"\u00e7\u00e3o\",\"f\":1.5,\"i\":-7,\"e\":1e21,\"big\":12345678901234567890,\"g\":100.0,\"h\":1e-7,\"k\":0.1,\"t\":\"tab\\tq\\\"b\\\\s/\"}",
    "sorted": "{\"a\": [3, 2, {\"x\": true, \"y\": null}], \"big\": 12345678901234567890, \"e\": 1e+21, \"f\": 1.5, \"g\": 100.0, \"h\": 1e-07, \"i\": -7, \"k\": 0.1, \"m\": false, \"s\": \"\\u00e7\\u00e3o\", \"t\": \"tab\\tq\\\"b\\\\s/\", \"z\": 1}"
   },
   {
    "content": "[{\"b\":1,\"a\":2},\"x\",1e15,1e16,-0.0,123456789012345680000]",
    "sorted": "[{\"a\": 2, \"b\": 1}, \"x\", 1000000000000000.0, 1e+16, -0.0, 123456789012345680000]"
+  },
+  {
+   "content": "{\"del\":\"\\u007f\",\"pad\":\"\\u0080\",\"apc\":\"\\u009f\",\"nel\":\"\\u0085\",\"span\":\"\\u007f\\u0080\\u008f\\u009f~ \"}",
+   "sorted": "{\"apc\": \"\\u009f\", \"del\": \"\\u007f\", \"nel\": \"\\u0085\", \"pad\": \"\\u0080\", \"span\": \"\\u007f\\u0080\\u008f\\u009f~ \"}"
+  },
+  {
+   "content": "{\"a\":1,\"a\":2}",
+   "sorted": "{\"a\": 2}"
+  },
+  {
+   "content": "{\"b\":1,\"b\":2,\"a\":3,\"b\":4}",
+   "sorted": "{\"a\": 3, \"b\": 4}"
+  },
+  {
+   "content": "{\"k\\u0000a\":1,\"k\\u0000b\":2,\"k\":3,\"v\":\"\\u0000mid\"}",
+   "sorted": "{\"k\": 3, \"k\\u0000a\": 1, \"k\\u0000b\": 2, \"v\": \"\\u0000mid\"}"
+  },
+  {
+   "content": "{\"amount\":1.5,\"rate\":0.075,\"cents\":100,\"neg\":-2.25e-3,\"exp\":1.0e2}",
+   "sorted": "{\"amount\": 1.5, \"cents\": 100, \"exp\": 100.0, \"neg\": -0.00225, \"rate\": 0.075}"
+  }
+ ],
+ "pagination": [
+  {
+   "ids": [
+    "1",
+    "2",
+    "3",
+    "4"
+   ],
+   "limit": null,
+   "name": "cursor chain then absent",
+   "pages": [
+    "{\"transfers\": [{\"id\": \"1\"}, {\"id\": \"2\"}], \"cursor\": \"c1\"}",
+    "{\"transfers\": [{\"id\": \"3\"}], \"cursor\": \"c2\"}",
+    "{\"transfers\": [{\"id\": \"4\"}]}"
+   ],
+   "requests": [
+    "https://sandbox.api.starkbank.com/v2/transfer",
+    "https://sandbox.api.starkbank.com/v2/transfer?cursor=c1",
+    "https://sandbox.api.starkbank.com/v2/transfer?cursor=c2"
+   ]
+  },
+  {
+   "ids": [
+    "1",
+    "2"
+   ],
+   "limit": null,
+   "name": "empty cursor ends the stream",
+   "pages": [
+    "{\"transfers\": [{\"id\": \"1\"}], \"cursor\": \"c1\"}",
+    "{\"transfers\": [{\"id\": \"2\"}], \"cursor\": \"\"}",
+    "{\"transfers\": [{\"id\": \"never\"}], \"cursor\": \"\"}"
+   ],
+   "requests": [
+    "https://sandbox.api.starkbank.com/v2/transfer",
+    "https://sandbox.api.starkbank.com/v2/transfer?cursor=c1"
+   ]
+  },
+  {
+   "ids": [
+    "1"
+   ],
+   "limit": null,
+   "name": "empty cursor on the first page",
+   "pages": [
+    "{\"transfers\": [{\"id\": \"1\"}], \"cursor\": \"\"}"
+   ],
+   "requests": [
+    "https://sandbox.api.starkbank.com/v2/transfer"
+   ]
+  },
+  {
+   "ids": [],
+   "limit": null,
+   "name": "empty page with an empty cursor",
+   "pages": [
+    "{\"transfers\": [], \"cursor\": \"\"}"
+   ],
+   "requests": [
+    "https://sandbox.api.starkbank.com/v2/transfer"
+   ]
+  },
+  {
+   "ids": [
+    "1"
+   ],
+   "limit": null,
+   "name": "null cursor ends the stream",
+   "pages": [
+    "{\"transfers\": [{\"id\": \"1\"}], \"cursor\": null}"
+   ],
+   "requests": [
+    "https://sandbox.api.starkbank.com/v2/transfer"
+   ]
+  },
+  {
+   "ids": [
+    "1",
+    "2",
+    "3"
+   ],
+   "limit": 150,
+   "name": "limit 150 stops on the flat minus-100 bookkeeping",
+   "pages": [
+    "{\"transfers\": [{\"id\": \"1\"}, {\"id\": \"2\"}], \"cursor\": \"c1\"}",
+    "{\"transfers\": [{\"id\": \"3\"}], \"cursor\": \"c2\"}",
+    "{\"transfers\": [{\"id\": \"4\"}]}"
+   ],
+   "requests": [
+    "https://sandbox.api.starkbank.com/v2/transfer?limit=100",
+    "https://sandbox.api.starkbank.com/v2/transfer?limit=50&cursor=c1"
+   ]
+  }
+ ],
+ "python_dumps": {
+  "dumps": "{\"amount\": 100, \"name\": \"Jon\", \"tags\": [\"a\", \"b\"], \"nested\": {\"x\": 1.5}}",
+  "payload": {
+   "amount": 100,
+   "name": "Jon",
+   "nested": {
+    "x": 1.5
+   },
+   "tags": [
+    "a",
+    "b"
+   ]
+  }
+ },
+ "url": [
+  {
+   "encoded": "",
+   "query": {}
+  },
+  {
+   "encoded": "?limit=10",
+   "query": {
+    "limit": 10
+   }
+  },
+  {
+   "encoded": "",
+   "query": {
+    "cursor": null,
+    "limit": null
+   }
+  },
+  {
+   "encoded": "?after=2020-04-01&before=2020-04-30",
+   "query": {
+    "after": "2020-04-01",
+    "before": "2020-04-30"
+   }
+  },
+  {
+   "encoded": "?ids=1%2C2%2C3&tags=john%2Csmith",
+   "query": {
+    "ids": [
+     "1",
+     "2",
+     "3"
+    ],
+    "tags": [
+     "john",
+     "smith"
+    ]
+   }
+  },
+  {
+   "encoded": "?expand=rules%2CcreditHolder&limit=100",
+   "query": {
+    "expand": [
+     "rules",
+     "credit_holder"
+    ],
+    "limit": 100
+   }
+  },
+  {
+   "encoded": "?isDelivered=True&isValid=False",
+   "query": {
+    "is_delivered": true,
+    "is_valid": false
+   }
+  },
+  {
+   "encoded": "?amount=0&name=a+b%26c%3Dd%2Fe%3Ff~x.y-z_w&taxId=012.345.678-90",
+   "query": {
+    "amount": 0,
+    "name": "a b&c=d/e?f~x.y-z_w",
+    "tax_id": "012.345.678-90"
+   }
+  },
+  {
+   "encoded": "?limit=1",
+   "query": {
+    "limit": 1
+   }
+  },
+  {
+   "encoded": "?cursor=abc%3D%3D&status=created%2Cpaid",
+   "query": {
+    "cursor": "abc==",
+    "status": [
+     "created",
+     "paid"
+    ]
+   }
+  },
+  {
+   "encoded": "?nested=a%2Cb%2Cc&utf=%C3%A7%C3%A3o",
+   "query": {
+    "nested": [
+     [
+      "a",
+      "b"
+     ],
+     "c"
+    ],
+    "utf": "\u00e7\u00e3o"
+   }
+  },
+  {
+   "encoded": "?id=999999999999999&next=1000000000000000&over=1000000000000001",
+   "query": {
+    "id": 999999999999999,
+    "next": 1000000000000000,
+    "over": 1000000000000001
+   }
+  },
+  {
+   "encoded": "?exact=9007199254740992&id=5656565656565656&negint=-5656565656565656",
+   "query": {
+    "exact": 9007199254740992,
+    "id": 5656565656565656,
+    "negint": -5656565656565656
+   }
+  },
+  {
+   "encoded": "?huge=1e%2B21&rate=1.5&small=0.075&tiny=1e-07",
+   "query": {
+    "huge": 1e+21,
+    "rate": 1.5,
+    "small": 0.075,
+    "tiny": 1e-07
+   }
+  },
+  {
+   "encoded": "?cents=100&neg=-2.25&point=0.1",
+   "query": {
+    "cents": 100,
+    "neg": -2.25,
+    "point": 0.1
+   }
   }
  ]
 }

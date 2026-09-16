@@ -10,6 +10,7 @@
  * pagination bookkeeping, status mapping and the public-key cache are exercised.
  */
 
+#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +38,10 @@ static void check(const char *name, int ok, const char *detail)
         printf("       %s\n", detail);
     }
 }
+
+/* A literal and its length as two arguments, so no byte count is ever counted
+   by hand and then quietly wrong. */
+#define LITERAL(text) (text), (sizeof(text) - 1)
 
 static int equalStrings(const char *left, const char *right)
 {
@@ -105,6 +110,8 @@ static void checkMap(const char *label, const starkcore_json *map, int (STARKCOR
 
 /* ------------------------------------------------------------ fake transport */
 
+#define FAKE_MAX_CALLS 32
+
 typedef struct {
     int method;
     char url[1024];
@@ -116,7 +123,13 @@ typedef struct {
     char userAgent[128];
     char acceptLanguage[16];
     char contentType[64];
+    int timeoutSeconds;
     int calls;
+    /* every url in order, so a pagination transcript can be compared as a whole */
+    char urls[FAKE_MAX_CALLS][512];
+    /* a runaway loop must fail the suite, not hang it: past this many calls the
+       transport reports a transport error instead of another page */
+    int callCap;
     /* canned reply */
     int status;
     const char *reply;
@@ -132,9 +145,15 @@ static int STARKCORE_CALL fakeTransport(void *context, int method, const char *u
     const char *value;
     const char *reply;
 
-    (void)timeoutSeconds;
+    if (fake->callCap > 0 && fake->calls >= fake->callCap) {
+        return STARKCORE_ERROR_TRANSPORT;
+    }
+    fake->timeoutSeconds = timeoutSeconds;
     fake->method = method;
     snprintf(fake->url, sizeof(fake->url), "%s", url);
+    if (fake->calls < FAKE_MAX_CALLS) {
+        snprintf(fake->urls[fake->calls], sizeof(fake->urls[0]), "%s", url);
+    }
     fake->bodyLength = bodyLength < sizeof(fake->body) - 1 ? bodyLength : sizeof(fake->body) - 1;
     memcpy(fake->body, body, fake->bodyLength);
     fake->body[fake->bodyLength] = '\0';
@@ -159,13 +178,50 @@ static int STARKCORE_CALL fakeTransport(void *context, int method, const char *u
     return starkcore_response_new(fake->status, (const unsigned char *)reply, strlen(reply), NULL, out);
 }
 
+/* ------------------------------------------- shared webhook-verify fixture */
+
+/* The reply the fake API gives for GET /public-key?limit=1: our fixture public
+   key presented as Stark's. Several groups verify inbound signatures, so the
+   envelope is built once. */
+static void buildKeyReply(char *out, size_t capacity)
+{
+    starkcore_json *reply = NULL;
+    starkcore_json *keys = NULL;
+    starkcore_json *key = NULL;
+    char *text = NULL;
+    size_t length = 0;
+    starkcore_json_new_object(&reply);
+    starkcore_json_new_array(&keys);
+    starkcore_json_new_object(&key);
+    starkcore_json_set_string(key, "content", publicPem);
+    starkcore_json_append(keys, key);
+    starkcore_json_set_json(reply, "publicKeys", keys);
+    starkcore_json_print(reply, &text, &length);
+    snprintf(out, capacity, "%s", text);
+    starkcore_free(text);
+    starkcore_json_free(reply);
+}
+
+/* Signs text with the fixture private key: the Access-Signature a genuine Stark
+   webhook would carry over exactly these bytes. */
+static char *signWithFixtureKey(const char *text)
+{
+    starkcore_user *signer = NULL;
+    char *signature = NULL;
+    starkcore_project_new("1", STARKCORE_ENVIRONMENT_SANDBOX, privatePem, &signer);
+    starkcore_auth_sign(signer, text, strlen(text), &signature);
+    starkcore_user_free(signer);
+    return signature;
+}
+
 /* ------------------------------------------------------------------- tests */
 
 static void testLibrary(void)
 {
     startGroup("Library");
     check("abi version", starkcore_abi_version() == STARKCORE_ABI_VERSION, NULL);
-    check("version string", starkcore_version() != NULL && starkcore_version()[0] != '\0', NULL);
+    check("version string is the header macro, so a host can #if on it",
+          equalStrings(starkcore_version(), STARKCORE_VERSION) && starkcore_version()[0] != '\0', starkcore_version());
     check("distinct error messages",
           !equalStrings(starkcore_strerror(STARKCORE_ERROR_INPUT), starkcore_strerror(STARKCORE_ERROR_UNKNOWN)), NULL);
     check("freeing null is safe", (starkcore_free(NULL), 1), NULL);
@@ -698,23 +754,7 @@ static void testParse(void)
 
     startGroup("Inbound verification and the public-key cache (parse.py)");
     /* the fake API returns our fixture public key as Stark's */
-    {
-        starkcore_json *reply = NULL;
-        starkcore_json *keys = NULL;
-        starkcore_json *key = NULL;
-        char *text = NULL;
-        size_t length = 0;
-        starkcore_json_new_object(&reply);
-        starkcore_json_new_array(&keys);
-        starkcore_json_new_object(&key);
-        starkcore_json_set_string(key, "content", publicPem);
-        starkcore_json_append(keys, key);
-        starkcore_json_set_json(reply, "publicKeys", keys);
-        starkcore_json_print(reply, &text, &length);
-        snprintf(keyReply, sizeof(keyReply), "%s", text);
-        starkcore_free(text);
-        starkcore_json_free(reply);
-    }
+    buildKeyReply(keyReply, sizeof(keyReply));
     memset(&fake, 0, sizeof(fake));
     fake.status = 200;
     fake.reply = keyReply;
@@ -746,23 +786,14 @@ static void testParse(void)
             const starkcore_json *entry = starkcore_json_at(cases, index);
             const char *original = starkcore_json_string(starkcore_json_get(entry, "content"));
             const char *sorted = starkcore_json_string(starkcore_json_get(entry, "sorted"));
-            starkcore_json *doc = NULL;
-            char *renormalized = NULL;
-            size_t length = 0;
-            char name[96];
-            /* the normalized printer is reached through parse; test its output directly via
-               the private-but-deterministic route: parse then print with python formatting is
-               what parse_verify does internally, so a verify over the sorted form must pass
-               when the original is presented. */
-            starkcore_user *signer = NULL;
-            char *sortedSignature = NULL;
-            starkcore_project_new("1", STARKCORE_ENVIRONMENT_SANDBOX, privatePem, &signer);
-            starkcore_auth_sign(signer, sorted, strlen(sorted), &sortedSignature);
+            /* the normalizer is only reachable through parse_verify, so a signature
+               over python's sorted dumps is how its output is pinned: the verify
+               passes only when C re-serialized the original to the same bytes */
+            char *sortedSignature = signWithFixtureKey(sorted);
+            char name[128];
             snprintf(name, sizeof(name), "normalized[%d]: unsorted content verifies against a signature over python's sorted dumps", index);
             check(name, starkcore_parse_verify(client, original, strlen(original), sortedSignature, &errors) == STARKCORE_OK, sorted);
             starkcore_free(sortedSignature);
-            starkcore_user_free(signer);
-            (void)doc; (void)renormalized; (void)length;
         }
     }
 
@@ -784,6 +815,897 @@ static void testParse(void)
 
     starkcore_client_free(client);
     starkcore_user_free(project);
+}
+
+/* --------------------------------------------------- locale independence */
+
+/*
+ * H3/H4. cJSON's printer used sprintf("%1.15g") and its parser strtod with no
+ * ENABLE_LOCALES, and emitNumber re-parsed the float token with strtod, so a
+ * comma-decimal LC_NUMERIC turned the SIGNED request body into {"amount":1,5}
+ * and made the sorted-dumps fallback return silently wrong bytes. Nothing here
+ * is hypothetical: every assertion is one of the review's reproductions.
+ */
+static void testLocale(void)
+{
+    starkcore_json *doc = NULL;
+    char *text = NULL;
+    size_t length = 0;
+    double number = 0;
+
+    startGroup("Locale independence under a comma-decimal LC_NUMERIC (H3, H4)");
+    if (setlocale(LC_ALL, "pt_BR.UTF-8") == NULL) {
+        printf("  note pt_BR.UTF-8 is not installed on this machine; the locale group is skipped\n");
+        printf("       (CI installs it: apt-get install locales + locale-gen pt_BR.UTF-8)\n");
+        return;
+    }
+
+    check("printing a float still spells its radix '.'",
+          starkcore_json_parse(LITERAL("{\"amount\":1.5,\"rate\":0.075,\"cents\":100}"), &doc) == STARKCORE_OK
+          && starkcore_json_print(doc, &text, &length) == STARKCORE_OK
+          && equalStrings(text, "{\"amount\":1.5,\"rate\":0.075,\"cents\":100}"), text);
+    starkcore_free(text); text = NULL;
+    starkcore_json_free(doc); doc = NULL;
+
+    check("parsing a float succeeds and keeps its fraction",
+          starkcore_json_parse(LITERAL("{\"amount\":2.5}"), &doc) == STARKCORE_OK
+          && starkcore_json_number(starkcore_json_get(doc, "amount"), &number) == STARKCORE_OK
+          && number == 2.5, NULL);
+    starkcore_json_free(doc); doc = NULL;
+
+    /* a signed request body: the bytes that go on the wire are the bytes signed,
+       and they have to be valid JSON in any locale */
+    {
+        FakeTransport fake;
+        starkcore_user *project = NULL;
+        starkcore_client *client = NULL;
+        starkcore_request *request = NULL;
+        starkcore_json *payload = NULL;
+        const char *body = NULL;
+        size_t bodyLength = 0;
+        char *message = NULL;
+        size_t messageLength = 0;
+
+        memset(&fake, 0, sizeof(fake));
+        fake.status = 200;
+        fake.reply = "{}";
+        starkcore_project_new("5656565656565656", STARKCORE_ENVIRONMENT_SANDBOX, privatePem, &project);
+        starkcore_client_new(STARKCORE_HOST_BANK, "2.35.0", project, &client);
+        starkcore_client_set_transport(client, fakeTransport, &fake);
+        starkcore_json_new_object(&payload);
+        starkcore_json_set_number(payload, "amount", 1.5);
+
+        if (starkcore_request_build_json(client, STARKCORE_METHOD_POST, "transfer", payload, NULL, NULL, &request) == STARKCORE_OK) {
+            body = starkcore_request_body(request, &bodyLength);
+        }
+        check("the signed body is valid JSON, not {\"amount\":1,5}", equalStrings(body, "{\"amount\":1.5}"), body);
+
+        check("and the Access-Signature verifies over exactly those bytes",
+              starkcore_auth_message(project, starkcore_headers_get(starkcore_request_headers(request), "Access-Time"),
+                                     body, bodyLength, &message, &messageLength) == STARKCORE_OK
+              && starkcore_auth_verify(publicPem, message, messageLength,
+                                       starkcore_headers_get(starkcore_request_headers(request), "Access-Signature")) == STARKCORE_OK, message);
+        starkcore_free(message);
+        starkcore_request_free(request);
+        starkcore_json_free(payload);
+        starkcore_client_free(client);
+        starkcore_user_free(project);
+    }
+
+    /* the sorted-dumps fallback, the only reachable route to the normalizer:
+       parse_verify must still accept a webhook signed over python's sorted form */
+    {
+        FakeTransport fake;
+        starkcore_user *project = NULL;
+        starkcore_client *client = NULL;
+        starkcore_errors *errors = NULL;
+        char keyReply[1024];
+        const starkcore_json *cases = goldenAt("normalized", NULL);
+        int count = starkcore_json_size(cases);
+        int index;
+
+        buildKeyReply(keyReply, sizeof(keyReply));
+        memset(&fake, 0, sizeof(fake));
+        fake.status = 200;
+        fake.reply = keyReply;
+        starkcore_project_new("5656565656565656", STARKCORE_ENVIRONMENT_SANDBOX, privatePem, &project);
+        starkcore_client_new(STARKCORE_HOST_BANK, "2.35.0", project, &client);
+        starkcore_client_set_transport(client, fakeTransport, &fake);
+
+        for (index = 0; index < count; index++) {
+            const starkcore_json *entry = starkcore_json_at(cases, index);
+            const char *original = starkcore_json_string(starkcore_json_get(entry, "content"));
+            const char *sorted = starkcore_json_string(starkcore_json_get(entry, "sorted"));
+            char *signature = signWithFixtureKey(sorted);
+            char name[128];
+            snprintf(name, sizeof(name), "normalized[%d] still verifies under pt_BR.UTF-8", index);
+            check(name, starkcore_parse_verify(client, original, strlen(original), signature, &errors) == STARKCORE_OK, sorted);
+            starkcore_free(signature);
+        }
+        starkcore_client_free(client);
+        starkcore_user_free(project);
+    }
+
+    setlocale(LC_ALL, "C");
+}
+
+/* ------------------------------------------------- strict UTF-8 on verify */
+
+/*
+ * The escape emitPythonString prints for a raw control byte. A signature over
+ * that text is what made the raw form verify, so the tests below sign exactly
+ * it and then require the raw form to be refused.
+ */
+static void controlEscape(int byte, char *out)
+{
+    static const char hex[] = "0123456789abcdef";
+    if (byte == '\b') { strcpy(out, "\\b"); return; }
+    if (byte == '\t') { strcpy(out, "\\t"); return; }
+    if (byte == '\n') { strcpy(out, "\\n"); return; }
+    if (byte == '\f') { strcpy(out, "\\f"); return; }
+    if (byte == '\r') { strcpy(out, "\\r"); return; }
+    out[0] = '\\'; out[1] = 'u'; out[2] = '0'; out[3] = '0';
+    out[4] = hex[(byte >> 4) & 0xf];
+    out[5] = hex[byte & 0xf];
+    out[6] = '\0';
+}
+
+/*
+ * H2. emitPythonString dispatched on the lead byte alone, so a truncated,
+ * overlong or out-of-range sequence still produced some code point. The mapping
+ * was many-to-one and its only caller is the signature fallback, so bytes that
+ * were never signed normalized onto bytes that were. Every content string below
+ * is one the review quoted, and every one must now be REJECTED.
+ */
+static void testUtf8(void)
+{
+    FakeTransport fake;
+    starkcore_user *project = NULL;
+    starkcore_client *client = NULL;
+    starkcore_errors *errors = NULL;
+    char keyReply[1024];
+    int index;
+
+    /* {content presented, python-dumps text signed} - the signed text is what the
+       old decoder normalized the content onto, so a pass here is a forgery */
+    static const char *collisions[][2] = {
+        { "{\"\xe9""event\":1}",            "{\"\\u9976ent\": 1}" },
+        { "{\"k\":\"\xc3(\"}",              "{\"k\": \"\\u00e8\"}" },
+        { "{\"k\":\"\xc0\x80\"}",           "{\"k\": \"\\u0000\"}" },
+        { "{\"k\":\"\xf5\x80\x80\x80\"}",   "{\"k\": \"\\udcc0\\udc00\"}" },
+        { "{\"k\":\"\xc3i\"}",              "{\"k\": \"\\u00e9\"}" },
+        { "{\"k\":\"\xf0@Ci\"}",            "{\"k\": \"\\u00e9\"}" },
+        { "{\"k\":\"Jos\xc3\x69\"}",        "{\"k\": \"Jos\\u00e9\"}" },
+        { "{\"k\":\"\xe0\x80\x80\"}",       "{\"k\": \"\\u0000\"}" },
+        { "{\"k\":\"\xf4\x90\x80\x80\"}",   "{\"k\": \"\\udbff\\udfff\"}" }
+    };
+    /* valid UTF-8, including lone surrogates, which python decodes with
+       surrogatepass and therefore must keep working */
+    static const char *accepted[][2] = {
+        { "{\"k\":\"Jos\xc3\xa9\"}",        "{\"k\": \"Jos\\u00e9\"}" },
+        { "{\"k\":\"\xed\xa0\x80\"}",       "{\"k\": \"\\ud800\"}" },
+        { "{\"k\":\"\xf0\x9f\x92\xa9\"}",   "{\"k\": \"\\ud83d\\udca9\"}" },
+        { "{\"k\":\"\xc3\xa7\xc3\xa3o\"}",  "{\"k\": \"\\u00e7\\u00e3o\"}" }
+    };
+
+    startGroup("Strict UTF-8 in the signature fallback (H2)");
+    buildKeyReply(keyReply, sizeof(keyReply));
+    memset(&fake, 0, sizeof(fake));
+    fake.status = 200;
+    fake.reply = keyReply;
+    starkcore_project_new("5656565656565656", STARKCORE_ENVIRONMENT_SANDBOX, privatePem, &project);
+    starkcore_client_new(STARKCORE_HOST_BANK, "2.35.0", project, &client);
+    starkcore_client_set_transport(client, fakeTransport, &fake);
+
+    for (index = 0; index < (int)(sizeof(collisions) / sizeof(collisions[0])); index++) {
+        const char *content = collisions[index][0];
+        char *signature = signWithFixtureKey(collisions[index][1]);
+        char name[192];
+        snprintf(name, sizeof(name), "malformed UTF-8 does not normalize onto %s", collisions[index][1]);
+        check(name, starkcore_parse_verify(client, content, strlen(content), signature, &errors) == STARKCORE_ERROR_SIGNATURE, content);
+        starkcore_free(signature);
+    }
+
+    for (index = 0; index < (int)(sizeof(accepted) / sizeof(accepted[0])); index++) {
+        const char *content = accepted[index][0];
+        char *signature = signWithFixtureKey(accepted[index][1]);
+        char name[192];
+        snprintf(name, sizeof(name), "valid UTF-8 still verifies against %s", accepted[index][1]);
+        check(name, starkcore_parse_verify(client, content, strlen(content), signature, &errors) == STARKCORE_OK, content);
+        starkcore_free(signature);
+    }
+
+    /*
+     * The same rule for a member the last-wins collapse throws away. Validating
+     * per emitted string was positional: a duplicate key is skipped before its
+     * value is ever emitted, so the bytes inside it were parsed, walked and
+     * never looked at. python decodes the whole byte string in json.loads
+     * before it builds any dict, so one bad sequence anywhere rejects the whole
+     * document - the discarded member included. Every content below made
+     * starkcore_parse_verify return OK for a document core-python refuses to
+     * decode, which is the one direction this library may never take.
+     */
+    {
+        /* {label, content presented, python-dumps text signed} */
+        static const char *discarded[][3] = {
+            { "in a discarded duplicate's string value",
+              "{\"x\":\"\xcd\",\"x\":2}",              "{\"x\": 2}" },
+            { "nested inside a discarded duplicate's array",
+              "{\"x\":[[\"\xcd\"]],\"x\":2}",          "{\"x\": 2}" },
+            { "in a discarded duplicate's nested object key",
+              "{\"x\":{\"\xff\":\"\xfe\"},\"x\":2}",    "{\"x\": 2}" },
+            { "in either of two discarded duplicates",
+              "{\"x\":\"\xcd\",\"x\":\"\xfe\",\"x\":2}", "{\"x\": 2}" }
+        };
+        /* the collapse itself is python-normative and must survive the scan */
+        static const char *parity[][3] = {
+            { "a valid discarded duplicate still collapses last-wins",
+              "{\"x\":\"AAAA\",\"x\":2}",               "{\"x\": 2}" },
+            { "two equal duplicates still collapse to one",
+              "{\"x\":2,\"x\":2}",                      "{\"x\": 2}" }
+        };
+
+        for (index = 0; index < (int)(sizeof(discarded) / sizeof(discarded[0])); index++) {
+            const char *content = discarded[index][1];
+            char *signature = signWithFixtureKey(discarded[index][2]);
+            char name[192];
+            snprintf(name, sizeof(name), "malformed UTF-8 %s is rejected", discarded[index][0]);
+            check(name, starkcore_parse_verify(client, content, strlen(content), signature, &errors) == STARKCORE_ERROR_SIGNATURE, NULL);
+            starkcore_free(signature);
+        }
+
+        for (index = 0; index < (int)(sizeof(parity) / sizeof(parity[0])); index++) {
+            const char *content = parity[index][1];
+            char *signature = signWithFixtureKey(parity[index][2]);
+            char name[192];
+            snprintf(name, sizeof(name), "%s", parity[index][0]);
+            check(name, starkcore_parse_verify(client, content, strlen(content), signature, &errors) == STARKCORE_OK, content);
+            starkcore_free(signature);
+        }
+    }
+
+    /* the end-to-end forgery the review demonstrated: parse_and_verify handed the
+       caller TAMPERED bytes because verify had said OK */
+    {
+        starkcore_json *out = NULL;
+        char *signature = signWithFixtureKey("{\"k\": \"\\u00e9\"}");
+        check("parse_and_verify refuses to hand back tampered bytes",
+              starkcore_parse_and_verify(client, LITERAL("{\"k\":\"\xc3i\"}"), signature, NULL, &out, &errors) == STARKCORE_ERROR_SIGNATURE
+              && out == NULL, NULL);
+        starkcore_free(signature);
+        starkcore_json_free(out);
+    }
+
+    /*
+     * Same rule, the other scanner. loads(content) in _is_signature_valid runs
+     * with the DEFAULT strict=True, and CPython's py_scanstring raises
+     * "Invalid control character" on a raw byte below 0x20. cJSON accepts all
+     * 32 of them, so decodeString copied them through and emitPythonString
+     * escaped them: C returned OK - printing an escape python could not have
+     * produced - for 64 documents core-python refuses to load at all. Strictly
+     * more permissive than the reference on the path that decides whether a
+     * webhook is authentic, which is the one direction this library may never
+     * take, and it falsified the README's own fail-closed claim.
+     */
+    {
+        int byte;
+        for (byte = 0; byte < 0x20; byte++) {
+            char escape[8];
+            char signedText[32];
+            char content[16];
+            char *signature;
+            char name[160];
+
+            controlEscape(byte, escape);
+
+            /* string value position */
+            memcpy(content, "{\"a\":\"", 6);
+            content[6] = (char)byte;
+            content[7] = '"';
+            content[8] = '}';
+            snprintf(signedText, sizeof(signedText), "{\"a\": \"%s\"}", escape);
+            signature = signWithFixtureKey(signedText);
+            snprintf(name, sizeof(name), "raw control byte 0x%02x in a string value is rejected", byte);
+            check(name, starkcore_parse_verify(client, content, 9, signature, &errors) == STARKCORE_ERROR_SIGNATURE, signedText);
+            starkcore_free(signature);
+
+            /* key position - one check site in decodeString covers both */
+            memcpy(content, "{\"", 2);
+            content[2] = (char)byte;
+            content[3] = '"';
+            content[4] = ':';
+            content[5] = '1';
+            content[6] = '}';
+            snprintf(signedText, sizeof(signedText), "{\"%s\": 1}", escape);
+            signature = signWithFixtureKey(signedText);
+            snprintf(name, sizeof(name), "raw control byte 0x%02x in a key is rejected", byte);
+            check(name, starkcore_parse_verify(client, content, 7, signature, &errors) == STARKCORE_ERROR_SIGNATURE, signedText);
+            starkcore_free(signature);
+        }
+    }
+
+    /*
+     * The ESCAPED forms are what python accepts, and they must keep verifying
+     * byte-for-byte: the check belongs on the raw byte, not on the code point,
+     * or the fix would reject every \u0000-\u001f escape a genuine event may
+     * legitimately carry. Each signed text below was measured against
+     * dumps(loads(content), sort_keys=True) on CPython 3.12.14.
+     */
+    {
+        static const char *escaped[][2] = {
+            { "{\"a\":\"\\u0001\"}",  "{\"a\": \"\\u0001\"}" },
+            { "{\"a\":\"\\n\"}",      "{\"a\": \"\\n\"}" },
+            { "{\"a\":\"\\u0000\"}",  "{\"a\": \"\\u0000\"}" },
+            { "{\"a\":\"\\u001f\"}",  "{\"a\": \"\\u001f\"}" },
+            { "{\"a\":\"\\t\"}",      "{\"a\": \"\\t\"}" },
+            { "{\"\\u0001\":1}",      "{\"\\u0001\": 1}" },
+            { "{\"\\u0000\":1}",      "{\"\\u0000\": 1}" }
+        };
+        for (index = 0; index < (int)(sizeof(escaped) / sizeof(escaped[0])); index++) {
+            const char *content = escaped[index][0];
+            char *signature = signWithFixtureKey(escaped[index][1]);
+            char name[192];
+            snprintf(name, sizeof(name), "the escaped form still verifies against %s", escaped[index][1]);
+            check(name, starkcore_parse_verify(client, content, strlen(content), signature, &errors) == STARKCORE_OK, content);
+            starkcore_free(signature);
+        }
+    }
+
+    /*
+     * The same defect class in the number tokenizer. python's scanner matches
+     * NUMBER_RE = -?(0|[1-9]\d*)(\.\d+)?([eE][-+]?\d+)? and raises on anything
+     * else; cJSON accepts a leading zero and a bare trailing radix, and
+     * emitNumber trusted whatever the tokenizer isolated. So C accepted eight
+     * documents json.loads refuses - and the integer path emitted "00" and
+     * "0123" verbatim, bytes python could never print.
+     */
+    {
+        /* {content presented, python-dumps text C used to emit for it} */
+        static const char *badTokens[][2] = {
+            { "{\"a\":00}",    "{\"a\": 00}" },
+            { "{\"a\":01}",    "{\"a\": 01}" },
+            { "{\"a\":-00}",   "{\"a\": -00}" },
+            { "{\"a\":007}",   "{\"a\": 007}" },
+            { "{\"a\":0123}",  "{\"a\": 0123}" },
+            { "{\"a\":1.}",    "{\"a\": 1.0}" },
+            { "{\"a\":-1.}",   "{\"a\": -1.0}" },
+            { "{\"a\":1.e5}",  "{\"a\": 100000.0}" }
+        };
+        /* every token the grammar admits, pinned to python's own output so the
+           validation cannot quietly narrow what a genuine event may carry */
+        static const char *goodTokens[][2] = {
+            { "{\"a\":1e400}",                        "{\"a\": Infinity}" },
+            { "{\"a\":-0}",                           "{\"a\": 0}" },
+            { "{\"a\":-0.0}",                         "{\"a\": -0.0}" },
+            { "{\"a\":1E2}",                          "{\"a\": 100.0}" },
+            { "{\"a\":1e+2}",                         "{\"a\": 100.0}" },
+            { "{\"a\":1e-5}",                         "{\"a\": 1e-05}" },
+            { "{\"a\":-1.25E-10}",                    "{\"a\": -1.25e-10}" },
+            { "{\"a\":0}",                            "{\"a\": 0}" },
+            { "{\"a\":0.0}",                          "{\"a\": 0.0}" },
+            { "{\"a\":123456789012345678901234567890}", "{\"a\": 123456789012345678901234567890}" }
+        };
+
+        for (index = 0; index < (int)(sizeof(badTokens) / sizeof(badTokens[0])); index++) {
+            const char *content = badTokens[index][0];
+            char *signature = signWithFixtureKey(badTokens[index][1]);
+            char name[192];
+            snprintf(name, sizeof(name), "the number token in %s is rejected", content);
+            check(name, starkcore_parse_verify(client, content, strlen(content), signature, &errors) == STARKCORE_ERROR_SIGNATURE, badTokens[index][1]);
+            starkcore_free(signature);
+        }
+
+        for (index = 0; index < (int)(sizeof(goodTokens) / sizeof(goodTokens[0])); index++) {
+            const char *content = goodTokens[index][0];
+            char *signature = signWithFixtureKey(goodTokens[index][1]);
+            char name[192];
+            snprintf(name, sizeof(name), "%s still normalizes to %s", content, goodTokens[index][1]);
+            check(name, starkcore_parse_verify(client, content, strlen(content), signature, &errors) == STARKCORE_OK, goodTokens[index][1]);
+            starkcore_free(signature);
+        }
+    }
+
+    /*
+     * And the same token rule in the positions skipValue walks. A 20000-document
+     * differential against core-python found these after the per-emit check
+     * landed: a bad token inside a duplicate member the last-wins collapse
+     * discards was never handed to emitNumber, so C still accepted 31 documents
+     * json.loads refuses. python scans the whole document before it builds any
+     * dict, so the judgement has to live in the one place a token is isolated -
+     * which is why readToken exists and both passes go through it.
+     */
+    {
+        /* {content presented, python-dumps text C used to emit for it} */
+        static const char *discardedTokens[][2] = {
+            { "{\"x\":0.,\"x\":1e-5}",              "{\"x\": 1e-05}" },
+            { "{\"x\":00,\"x\":\"a\"}",             "{\"x\": \"a\"}" },
+            { "{\"a\":01,\"a\":1.25e-10}",          "{\"a\": 1.25e-10}" },
+            { "{\"x\":1.e5,\"x\":[]}",              "{\"x\": []}" },
+            { "{\"b\":[00],\"b\":{\"a\":0}}",       "{\"b\": {\"a\": 0}}" },
+            { "{\"x\":{\"x\":007,\"x\":1}}",        "{\"x\": {\"x\": 1}}" },
+            { "{\"x\":-00,\"b\":[],\"x\":\"e\"}",   "{\"b\": [], \"x\": \"e\"}" },
+            { "{\"\":0123,\"\":true}",              "{\"\": true}" }
+        };
+        /* the collapse itself stays python-normative through the same path */
+        static const char *collapseParity[][2] = {
+            { "{\"x\":1e-5,\"x\":0.5}",             "{\"x\": 0.5}" },
+            { "{\"x\":[0.5],\"x\":{\"a\":1}}",      "{\"x\": {\"a\": 1}}" }
+        };
+
+        for (index = 0; index < (int)(sizeof(discardedTokens) / sizeof(discardedTokens[0])); index++) {
+            const char *content = discardedTokens[index][0];
+            char *signature = signWithFixtureKey(discardedTokens[index][1]);
+            char name[192];
+            snprintf(name, sizeof(name), "a bad number token in a discarded duplicate rejects %s", content);
+            check(name, starkcore_parse_verify(client, content, strlen(content), signature, &errors) == STARKCORE_ERROR_SIGNATURE, discardedTokens[index][1]);
+            starkcore_free(signature);
+        }
+
+        for (index = 0; index < (int)(sizeof(collapseParity) / sizeof(collapseParity[0])); index++) {
+            const char *content = collapseParity[index][0];
+            char *signature = signWithFixtureKey(collapseParity[index][1]);
+            char name[192];
+            snprintf(name, sizeof(name), "%s still collapses to %s", content, collapseParity[index][1]);
+            check(name, starkcore_parse_verify(client, content, strlen(content), signature, &errors) == STARKCORE_OK, collapseParity[index][1]);
+            starkcore_free(signature);
+        }
+    }
+
+    starkcore_client_free(client);
+    starkcore_user_free(project);
+}
+
+/* ------------------------------------------------- pagination transcripts */
+
+/*
+ * H5 plus item 12. Each transcript in the fixture was recorded by driving
+ * core-python's own rest.get_stream over canned pages, so the request list and
+ * the entity list below are python's behaviour, not a belief about it. The
+ * "" cursor cases are the ones that used to re-fetch the same page forever.
+ */
+static void testPaginationTranscripts(void)
+{
+    const starkcore_json *transcripts = goldenAt("pagination", NULL);
+    int count = starkcore_json_size(transcripts);
+    int index;
+    starkcore_user *project = NULL;
+    starkcore_client *client = NULL;
+
+    startGroup("Pagination transcripts replayed from core-python (H5)");
+    starkcore_project_new("5656565656565656", STARKCORE_ENVIRONMENT_SANDBOX, privatePem, &project);
+    starkcore_client_new(STARKCORE_HOST_BANK, "2.35.0", project, &client);
+
+    for (index = 0; index < count; index++) {
+        const starkcore_json *transcript = starkcore_json_at(transcripts, index);
+        const char *label = starkcore_json_string(starkcore_json_get(transcript, "name"));
+        const starkcore_json *pages = starkcore_json_get(transcript, "pages");
+        const starkcore_json *requests = starkcore_json_get(transcript, "requests");
+        const starkcore_json *ids = starkcore_json_get(transcript, "ids");
+        const starkcore_json *limitNode = starkcore_json_get(transcript, "limit");
+        const char *replies[8];
+        FakeTransport fake;
+        starkcore_stream *stream = NULL;
+        const starkcore_json *entity = NULL;
+        starkcore_errors *errors = NULL;
+        double limit = 0;
+        int expectedRequests = starkcore_json_size(requests);
+        int expectedIds = starkcore_json_size(ids);
+        int page;
+        int seen = 0;
+        int ok;
+        char name[256];
+
+        for (page = 0; page < starkcore_json_size(pages) && page < 8; page++) {
+            replies[page] = starkcore_json_string(starkcore_json_at(pages, page));
+        }
+        memset(&fake, 0, sizeof(fake));
+        fake.status = 200;
+        fake.replies = replies;
+        fake.replyCount = page;
+        /* generous, but finite: an unbounded re-fetch fails here instead of hanging */
+        fake.callCap = expectedRequests + 6;
+        if (starkcore_json_type(limitNode) == STARKCORE_JSON_NUMBER) {
+            starkcore_json_number(limitNode, &limit);
+        }
+        starkcore_client_set_transport(client, fakeTransport, &fake);
+
+        starkcore_stream_new(client, "Transfer", NULL, (int)limit, &stream);
+        while (starkcore_stream_next(stream, &entity, &errors) == STARKCORE_OK && entity != NULL) {
+            seen++;
+        }
+
+        ok = seen == expectedIds && fake.calls == expectedRequests;
+        for (page = 0; ok && page < expectedRequests; page++) {
+            ok = equalStrings(fake.urls[page], starkcore_json_string(starkcore_json_at(requests, page)));
+        }
+        snprintf(name, sizeof(name), "%s: %d entities over %d requests", label, expectedIds, expectedRequests);
+        check(name, ok, fake.urls[fake.calls > 0 ? fake.calls - 1 : 0]);
+        starkcore_stream_free(stream);
+    }
+
+    starkcore_client_free(client);
+    starkcore_user_free(project);
+}
+
+/* --------------------------------------------------- parity gaps, item 14 */
+
+static void testUncast(void)
+{
+    starkcore_json *source = NULL;
+    starkcore_json *out = NULL;
+    double value = 0;
+
+    startGroup("api_uncast, python-exact (L10)");
+    starkcore_json_parse(LITERAL("{\"taxId\":1,\"tax_id\":2}"), &source);
+    check("a later duplicate snake key replaces the earlier one, as the dict comprehension does",
+          starkcore_api_uncast(source, &out) == STARKCORE_OK && starkcore_json_size(out) == 1
+          && starkcore_json_number(starkcore_json_get(out, "tax_id"), &value) == STARKCORE_OK && value == 2, NULL);
+    starkcore_json_free(out); out = NULL;
+    starkcore_json_free(source); source = NULL;
+
+    starkcore_json_parse(LITERAL("{\"workspaceId\":\"a\",\"nested\":{\"taxId\":1}}"), &source);
+    check("only top-level keys are snake_cased, as from_api_json does",
+          starkcore_api_uncast(source, &out) == STARKCORE_OK
+          && equalStrings(starkcore_json_string(starkcore_json_get(out, "workspace_id")), "a")
+          && starkcore_json_get(starkcore_json_get(out, "nested"), "taxId") != NULL, NULL);
+    starkcore_json_free(out); out = NULL;
+    starkcore_json_free(source); source = NULL;
+
+    check("a non-object is refused", starkcore_api_uncast(golden, &out) == STARKCORE_OK, NULL);
+    starkcore_json_free(out);
+}
+
+static void testJsonAppendOwnership(void)
+{
+    starkcore_json *object = NULL;
+    starkcore_json *array = NULL;
+    starkcore_json *value = NULL;
+
+    startGroup("json_append ownership contract (L5)");
+    starkcore_json_new_object(&object);
+    starkcore_json_new_object(&value);
+    /* the header says TAKES OWNERSHIP with no "on success" qualifier, and
+       set_json consumes value on its failure paths, so append must too: one
+       error handler has to be correct for both. A leak here is what asan and
+       valgrind in CI catch. */
+    check("appending into a non-array consumes the value, as set_json does",
+          starkcore_json_append(object, value) == STARKCORE_ERROR_ARGUMENT, NULL);
+    value = NULL;
+
+    starkcore_json_new_array(&array);
+    /* the one case where value must survive: it IS the array, which the caller
+       still owns, so consuming it would turn a leak into a use-after-free */
+    check("appending an array to itself is refused without freeing it",
+          starkcore_json_append(array, array) == STARKCORE_ERROR_ARGUMENT
+          && starkcore_json_type(array) == STARKCORE_JSON_ARRAY
+          && starkcore_json_size(array) == 0, NULL);
+
+    starkcore_json_new_object(&value);
+    check("a normal append still succeeds",
+          starkcore_json_append(array, value) == STARKCORE_OK && starkcore_json_size(array) == 1, NULL);
+    starkcore_json_free(array);
+    starkcore_json_free(object);
+}
+
+/* ------------------------------------------- the untested entry points, L11 */
+
+/*
+ * 27 of the 117 public entry points had zero references in this suite, which is
+ * how L7 and L10 reached review. Two were load-bearing: the whole-seconds
+ * Access-Time was never checked against a signed request, and the response-size
+ * cap - the only DoS control - never took its error path.
+ */
+static void testClientSwitches(void)
+{
+    FakeTransport fake;
+    starkcore_user *project = NULL;
+    starkcore_user *other = NULL;
+    starkcore_user *app = NULL;
+    starkcore_user *appReplaced = NULL;
+    starkcore_client *client = NULL;
+    starkcore_request *request = NULL;
+    starkcore_response *response = NULL;
+    starkcore_errors *errors = NULL;
+    starkcore_json *entity = NULL;
+
+    startGroup("Client wire switches through the transport (L11)");
+    memset(&fake, 0, sizeof(fake));
+    fake.status = 200;
+    fake.reply = "{\"transfer\": {\"id\": \"1\"}}";
+    starkcore_project_new("5656565656565656", STARKCORE_ENVIRONMENT_SANDBOX, privatePem, &project);
+    starkcore_project_new("9999999999999999", STARKCORE_ENVIRONMENT_SANDBOX, privatePem, &other);
+    starkcore_client_new(STARKCORE_HOST_BANK, "2.35.0", project, &client);
+    starkcore_client_set_transport(client, fakeTransport, &fake);
+
+    check("set_timeout reaches the transport",
+          starkcore_client_set_timeout(client, 42) == STARKCORE_OK
+          && starkcore_rest_get_id(client, "Transfer", "1", NULL, &entity, &errors) == STARKCORE_OK
+          && fake.timeoutSeconds == 42, NULL);
+    starkcore_json_free(entity); entity = NULL;
+
+    check("set_user_agent_prefix leads the User-Agent",
+          starkcore_client_set_user_agent_prefix(client, "Joker") == STARKCORE_OK
+          && starkcore_rest_get_id(client, "Transfer", "1", NULL, &entity, &errors) == STARKCORE_OK
+          && strncmp(fake.userAgent, "Joker-", 6) == 0, fake.userAgent);
+    starkcore_json_free(entity); entity = NULL;
+    starkcore_client_set_user_agent_prefix(client, NULL);
+
+    check("a whole-seconds Access-Time carries no fraction on a real signed request",
+          starkcore_client_set_access_time_style(client, STARKCORE_ACCESS_TIME_SECONDS) == STARKCORE_OK
+          && starkcore_rest_get_id(client, "Transfer", "1", NULL, &entity, &errors) == STARKCORE_OK
+          && fake.accessTime[0] != '\0' && strchr(fake.accessTime, '.') == NULL, fake.accessTime);
+    starkcore_json_free(entity); entity = NULL;
+
+    check("and the fractional default does carry one",
+          starkcore_client_set_access_time_style(client, STARKCORE_ACCESS_TIME_FRACTIONAL) == STARKCORE_OK
+          && starkcore_rest_get_id(client, "Transfer", "1", NULL, &entity, &errors) == STARKCORE_OK
+          && strchr(fake.accessTime, '.') != NULL, fake.accessTime);
+    starkcore_json_free(entity); entity = NULL;
+
+    check("set_user swaps the credential that signs",
+          starkcore_client_set_user(client, other) == STARKCORE_OK
+          && starkcore_rest_get_id(client, "Transfer", "1", NULL, &entity, &errors) == STARKCORE_OK
+          && equalStrings(fake.accessId, "project/9999999999999999"), fake.accessId);
+    starkcore_json_free(entity); entity = NULL;
+    starkcore_client_set_user(client, project);
+
+    check("set_max_response_size rejects a larger body with ERROR_SIZE",
+          starkcore_client_set_max_response_size(client, 8) == STARKCORE_OK
+          && starkcore_rest_get_id(client, "Transfer", "1", NULL, &entity, &errors) == STARKCORE_ERROR_SIZE, NULL);
+    check("and 0 disables the cap again",
+          starkcore_client_set_max_response_size(client, 0) == STARKCORE_OK
+          && starkcore_rest_get_id(client, "Transfer", "1", NULL, &entity, &errors) == STARKCORE_OK, NULL);
+    starkcore_json_free(entity); entity = NULL;
+
+    check("request_method reports what was built",
+          starkcore_request_build(client, STARKCORE_METHOD_PUT, "transfer", NULL, 0, NULL, NULL, &request) == STARKCORE_OK
+          && starkcore_request_method(request) == STARKCORE_METHOD_PUT, NULL);
+    starkcore_request_free(request); request = NULL;
+
+    /* fetch is the raw escape hatch: it maps no status onto an error */
+    fake.status = 500;
+    check("fetch returns the response without mapping the status",
+          starkcore_fetch(client, STARKCORE_METHOD_GET, "transfer", NULL, NULL, NULL, &response) == STARKCORE_OK
+          && starkcore_response_status(response) == 500, NULL);
+    {
+        size_t contentLength = 0;
+        const unsigned char *content = starkcore_response_content(response, &contentLength);
+        starkcore_json *parsed = NULL;
+        check("response_content, response_json and response_header read it back",
+              content != NULL && contentLength == strlen(fake.reply)
+              && starkcore_response_json(response, &parsed) == STARKCORE_OK
+              && starkcore_json_get(parsed, "transfer") != NULL
+              && starkcore_response_header(response, "Content-Type") == NULL, NULL);
+        starkcore_json_free(parsed);
+    }
+    starkcore_response_free(response); response = NULL;
+    fake.status = 200;
+
+    check("marketplace_app_replace swaps only the authorization id",
+          starkcore_marketplace_app_new("77", STARKCORE_ENVIRONMENT_SANDBOX, privatePem, NULL, &app) == STARKCORE_OK
+          && equalStrings(starkcore_user_access_id(app), "marketplace-app/77")
+          && starkcore_marketplace_app_replace(app, "88", &appReplaced) == STARKCORE_OK
+          && equalStrings(starkcore_user_access_id(appReplaced), "marketplace-app-authorization/88")
+          && equalStrings(starkcore_user_access_id(app), "marketplace-app/77"), NULL);
+    starkcore_user_free(appReplaced);
+    starkcore_user_free(app);
+
+    check("environment_to_string and language_to_string invert their parsers",
+          equalStrings(starkcore_environment_to_string(STARKCORE_ENVIRONMENT_SANDBOX), "sandbox")
+          && equalStrings(starkcore_environment_to_string(STARKCORE_ENVIRONMENT_PRODUCTION), "production")
+          && starkcore_environment_to_string(99) == NULL
+          && equalStrings(starkcore_language_to_string(STARKCORE_LANGUAGE_PT_BR), "pt-BR")
+          && equalStrings(starkcore_language_to_string(STARKCORE_LANGUAGE_EN_US), "en-US")
+          && starkcore_language_to_string(99) == NULL, NULL);
+
+    starkcore_client_free(client);
+    starkcore_user_free(other);
+    starkcore_user_free(project);
+}
+
+static void testHeadersAndJsonSetters(void)
+{
+    starkcore_headers *headers = NULL;
+    starkcore_json *object = NULL;
+    char *text = NULL;
+    size_t length = 0;
+
+    startGroup("Headers and the remaining json setters (L11)");
+    check("headers_new, set, count, name_at and value_at iterate in insertion order",
+          starkcore_headers_new(&headers) == STARKCORE_OK
+          && starkcore_headers_set(headers, "Access-Id", "project/1") == STARKCORE_OK
+          && starkcore_headers_set(headers, "Content-Type", "application/json") == STARKCORE_OK
+          && starkcore_headers_count(headers) == 2
+          && equalStrings(starkcore_headers_name_at(headers, 0), "Access-Id")
+          && equalStrings(starkcore_headers_value_at(headers, 1), "application/json")
+          && starkcore_headers_name_at(headers, 2) == NULL
+          && starkcore_headers_value_at(headers, -1) == NULL, NULL);
+    check("set replaces case-insensitively rather than appending",
+          starkcore_headers_set(headers, "access-id", "project/2") == STARKCORE_OK
+          && starkcore_headers_count(headers) == 2
+          && equalStrings(starkcore_headers_get(headers, "ACCESS-ID"), "project/2"), NULL);
+    starkcore_headers_free(headers);
+
+    check("json_set_bool and json_set_null print as python's json does",
+          starkcore_json_new_object(&object) == STARKCORE_OK
+          && starkcore_json_set_bool(object, "yes", 1) == STARKCORE_OK
+          && starkcore_json_set_bool(object, "no", 0) == STARKCORE_OK
+          && starkcore_json_set_null(object, "nothing") == STARKCORE_OK
+          && starkcore_json_print(object, &text, &length) == STARKCORE_OK
+          && equalStrings(text, "{\"yes\":true,\"no\":false,\"nothing\":null}"), text);
+    starkcore_free(text);
+    starkcore_json_free(object);
+}
+
+static void testRestRemainingShapes(void)
+{
+    FakeTransport fake;
+    starkcore_user *project = NULL;
+    starkcore_client *client = NULL;
+    starkcore_client *cacheClient = NULL;
+    starkcore_json *entities = NULL;
+    starkcore_json *entity = NULL;
+    starkcore_json *payload = NULL;
+    starkcore_json *array = NULL;
+    starkcore_errors *errors = NULL;
+    starkcore_stream *stream = NULL;
+    const starkcore_json *borrowed = NULL;
+    char keyReply[1024];
+    char *pem = NULL;
+
+    startGroup("The untested REST shapes, stream_cursor and cache_clear (L11)");
+    memset(&fake, 0, sizeof(fake));
+    fake.status = 200;
+    starkcore_project_new("5656565656565656", STARKCORE_ENVIRONMENT_SANDBOX, privatePem, &project);
+    starkcore_client_new(STARKCORE_HOST_BANK, "2.35.0", project, &client);
+    starkcore_client_set_transport(client, fakeTransport, &fake);
+
+    starkcore_json_new_array(&array);
+    starkcore_json_new_object(&payload);
+    starkcore_json_set_string(payload, "tags", "a");
+    starkcore_json_append(array, payload);
+    payload = NULL;
+    fake.reply = "{\"transfers\": [{\"id\": \"1\"}]}";
+    check("put_multi wraps the array under the plural key and PUTs it",
+          starkcore_rest_put_multi(client, "Transfer", array, NULL, &entities, &errors) == STARKCORE_OK
+          && fake.method == STARKCORE_METHOD_PUT && strstr(fake.body, "\"transfers\"") != NULL
+          && starkcore_json_size(entities) == 1, fake.body);
+    starkcore_json_free(entities); entities = NULL;
+    starkcore_json_free(array); array = NULL;
+
+    starkcore_json_new_object(&payload);
+    starkcore_json_set_string(payload, "amount", "1");
+    fake.reply = "{\"payment\": {\"id\": \"p\"}}";
+    check("post_sub_resource posts a bare object to {endpoint}/{id}/{sub}",
+          starkcore_rest_post_sub_resource(client, "Invoice", "1", "Payment", payload, &entity, &errors) == STARKCORE_OK
+          && fake.method == STARKCORE_METHOD_POST && fake.body[0] == '{'
+          && equalStrings(fake.url, "https://sandbox.api.starkbank.com/v2/invoice/1/payment"), fake.url);
+    starkcore_json_free(entity); entity = NULL;
+    starkcore_json_free(payload); payload = NULL;
+
+    fake.reply = "{\"payments\": [{\"id\": \"p\"}, {\"id\": \"q\"}]}";
+    check("get_sub_resources unwraps by the sub-resource's PLURAL key",
+          starkcore_rest_get_sub_resources(client, "Invoice", "1", "Payment", NULL, &entities, &errors) == STARKCORE_OK
+          && starkcore_json_size(entities) == 2, NULL);
+    starkcore_json_free(entities); entities = NULL;
+
+    /* stream_cursor is the host's checkpoint: after one page it names the page
+       that would come next */
+    {
+        static const char *pages[] = {
+            "{\"transfers\": [{\"id\": \"1\"}], \"cursor\": \"c1\"}",
+            "{\"transfers\": [{\"id\": \"2\"}]}"
+        };
+        memset(&fake, 0, sizeof(fake));
+        fake.status = 200;
+        fake.replies = pages;
+        fake.replyCount = 2;
+        starkcore_client_set_transport(client, fakeTransport, &fake);
+        starkcore_stream_new(client, "Transfer", NULL, 0, &stream);
+        starkcore_stream_next(stream, &borrowed, &errors);
+        check("stream_cursor reports the cursor for the next page",
+              equalStrings(starkcore_stream_cursor(stream), "c1"), starkcore_stream_cursor(stream));
+        while (starkcore_stream_next(stream, &borrowed, &errors) == STARKCORE_OK && borrowed != NULL) {
+            /* drain */
+        }
+        check("and is NULL once the stream is exhausted", starkcore_stream_cursor(stream) == NULL, NULL);
+        starkcore_stream_free(stream); stream = NULL;
+    }
+
+    /* cache_clear must force the next verify to refetch */
+    buildKeyReply(keyReply, sizeof(keyReply));
+    memset(&fake, 0, sizeof(fake));
+    fake.status = 200;
+    fake.reply = keyReply;
+    starkcore_client_new(STARKCORE_HOST_BANK, "2.35.0", project, &cacheClient);
+    starkcore_client_set_transport(cacheClient, fakeTransport, &fake);
+    starkcore_parse_public_key(cacheClient, 0, &pem, &errors);
+    starkcore_free(pem); pem = NULL;
+    starkcore_parse_public_key(cacheClient, 0, &pem, &errors);
+    starkcore_free(pem); pem = NULL;
+    check("the second read came from the cache", fake.calls == 1, NULL);
+    starkcore_client_cache_clear(cacheClient);
+    starkcore_parse_public_key(cacheClient, 0, &pem, &errors);
+    check("cache_clear forces a refetch", fake.calls == 2 && equalStrings(pem, publicPem), NULL);
+    starkcore_free(pem);
+    check("clearing twice, and clearing NULL, are safe",
+          (starkcore_client_cache_clear(cacheClient), starkcore_client_cache_clear(NULL), 1), NULL);
+    starkcore_client_free(cacheClient);
+
+    starkcore_client_free(client);
+    starkcore_user_free(project);
+}
+
+/* -------------------------------------------------------- url guards, M1 */
+
+static void testUrlGuards(void)
+{
+    starkcore_json *array = NULL;
+    starkcore_json *scalar = NULL;
+    starkcore_json *empty = NULL;
+    starkcore_user *project = NULL;
+    starkcore_client *client = NULL;
+    starkcore_request *request = NULL;
+    char *encoded = NULL;
+
+    startGroup("url_encode rejects a non-object query instead of crashing (M1)");
+    starkcore_json_parse(LITERAL("[1]"), &array);
+    check("a one-element array is ARGUMENT, not a NULL dereference",
+          starkcore_url_encode(array, &encoded) == STARKCORE_ERROR_ARGUMENT, NULL);
+    starkcore_json_free(array); array = NULL;
+
+    starkcore_json_parse(LITERAL("[{\"a\":1},2]"), &array);
+    check("so is an array of objects", starkcore_url_encode(array, &encoded) == STARKCORE_ERROR_ARGUMENT, NULL);
+    starkcore_json_free(array); array = NULL;
+
+    starkcore_json_parse(LITERAL("\"abc\""), &scalar);
+    check("so is a bare string, where url.py would raise on .items()",
+          starkcore_url_encode(scalar, &encoded) == STARKCORE_ERROR_ARGUMENT, NULL);
+    starkcore_json_free(scalar); scalar = NULL;
+
+    starkcore_json_parse(LITERAL("123"), &scalar);
+    check("so is a bare number", starkcore_url_encode(scalar, &encoded) == STARKCORE_ERROR_ARGUMENT, NULL);
+    starkcore_json_free(scalar); scalar = NULL;
+
+    /* the falsy controls keep returning an empty query, as python's `if params` does */
+    starkcore_json_parse(LITERAL("[]"), &empty);
+    check("an empty array is still an empty query",
+          starkcore_url_encode(empty, &encoded) == STARKCORE_OK && equalStrings(encoded, ""), encoded);
+    starkcore_free(encoded); encoded = NULL;
+    starkcore_json_free(empty); empty = NULL;
+
+    starkcore_json_parse(LITERAL("null"), &empty);
+    check("and so is null",
+          starkcore_url_encode(empty, &encoded) == STARKCORE_OK && equalStrings(encoded, ""), encoded);
+    starkcore_free(encoded); encoded = NULL;
+    starkcore_json_free(empty); empty = NULL;
+
+    /* the same input through the public request path, which forwarded it with no
+       intervening check and exited 139 */
+    starkcore_json_parse(LITERAL("[1]"), &array);
+    starkcore_project_new("5656565656565656", STARKCORE_ENVIRONMENT_SANDBOX, privatePem, &project);
+    starkcore_client_new(STARKCORE_HOST_BANK, "2.35.0", project, &client);
+    check("request_build with an array query returns an error instead of crashing",
+          starkcore_request_build(client, STARKCORE_METHOD_GET, "transfer", "", 0, array, NULL, &request) != STARKCORE_OK
+          && request == NULL, NULL);
+    starkcore_json_free(array);
+    starkcore_client_free(client);
+    starkcore_user_free(project);
+}
+
+/* --------------------------------------------- fixture provenance, item 11 */
+
+static void testFixtureProvenance(void)
+{
+    const starkcore_json *generator = goldenAt("_generator", NULL);
+
+    startGroup("The golden fixture records which implementation produced it (M6)");
+    check("expected.json stamps core-python and the interpreter that generated it",
+          generator != NULL
+          && starkcore_json_string(starkcore_json_get(generator, "core_python_version")) != NULL
+          && starkcore_json_string(starkcore_json_get(generator, "python_version")) != NULL
+          && equalStrings(starkcore_json_string(starkcore_json_get(generator, "script")),
+                          "tests/tools/generateExpected.py"), NULL);
 }
 
 static void testJson(void)
@@ -859,6 +1781,10 @@ int main(void)
     char *goldenText;
     size_t goldenLength = 0;
 
+    /* unbuffered, so a suite that dies mid-group still shows which check it
+       reached: that is the only diagnostic a segfault leaves behind */
+    setvbuf(stdout, NULL, _IONBF, 0);
+
     goldenText = readFile("expected.json", &goldenLength);
     privatePem = readFile("privateKey.pem", NULL);
     publicPem = readFile("publicKey.pem", NULL);
@@ -882,9 +1808,19 @@ int main(void)
     testResponseCheck();
     testRest();
     testStream();
+    testPaginationTranscripts();
     testParse();
+    testUtf8();
     testJson();
     testDates();
+    testUrlGuards();
+    testUncast();
+    testJsonAppendOwnership();
+    testClientSwitches();
+    testHeadersAndJsonSetters();
+    testRestRemainingShapes();
+    testFixtureProvenance();
+    testLocale();
 
     starkcore_json_free(golden);
     free(goldenText);

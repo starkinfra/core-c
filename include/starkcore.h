@@ -16,6 +16,30 @@
  *     optional curl transport. Signing works with no transport at all.
  *   - no global mutable state: everything hangs off a client handle, so two
  *     users, environments or hosts can be live in one process
+ *
+ * Threading contract
+ * ------------------
+ * There is no library-wide lock and no global state, so what may be shared is
+ * a property of each handle:
+ *
+ *   - starkcore_user and starkcore_client may be shared across threads. Both
+ *     are immutable once built, and the one piece of mutable state behind a
+ *     client - the cached Stark public key - is guarded by a lock the client
+ *     owns. Concurrent starkcore_parse_verify calls on one client are safe.
+ *   - starkcore_request, starkcore_response, starkcore_headers, starkcore_json,
+ *     starkcore_errors and starkcore_stream are single-owner. One thread builds
+ *     and frees each handle; two threads must not touch the same one, and a
+ *     stream in particular carries the page and cursor of an iteration in
+ *     progress.
+ *   - starkcore_parse_verify and starkcore_parse_public_key WRITE to the
+ *     client: they fetch and cache the public key, and a signature mismatch
+ *     makes them replace it. They take a const starkcore_client * because the
+ *     client itself is unchanged - the cache it points at is not - and they
+ *     take the cache lock for both the read and the replace.
+ *   - the client's setters (starkcore_client_set_*) are not locked. Configure a
+ *     client on one thread before publishing it to others.
+ *   - the host's starkcore_transport_fn must be reentrant, since several
+ *     threads may be inside it at once on one shared client.
  */
 
 #ifndef STARKCORE_H
@@ -74,6 +98,11 @@ extern "C" {
 /* Bumped only when the layout or meaning of anything above changes. */
 #define STARKCORE_ABI_VERSION 1
 
+/* Release of the library itself, so a host can #if on it at compile time and
+   not only read starkcore_version() at run time. The Makefile parses this line
+   for the archive version and the ELF soname, so it is the single source. */
+#define STARKCORE_VERSION "0.1.0"
+
 /* ----------------------------------------------------------- enumerations */
 
 #define STARKCORE_HOST_BANK   0                 /* utils/host.py: service starkbank */
@@ -126,7 +155,7 @@ STARKCORE_API int STARKCORE_CALL starkcore_abi_version(void);
 /* Refuse to run if this differs from the STARKCORE_ABI_VERSION you compiled against. */
 
 STARKCORE_API const char * STARKCORE_CALL starkcore_version(void);
-/* Library version string, e.g. "0.1.0"; this is NOT the sdk_version in the User-Agent. */
+/* Library version string, always STARKCORE_VERSION; NOT the sdk_version in the User-Agent. */
 
 STARKCORE_API const char * STARKCORE_CALL starkcore_strerror(int code);
 /* Static English description of a return code; never NULL, never freed. */
@@ -440,7 +469,8 @@ STARKCORE_API int STARKCORE_CALL starkcore_parse_and_verify(const starkcore_clie
 
 STARKCORE_API int STARKCORE_CALL starkcore_parse_public_key(const starkcore_client *client, int refresh, char **out_pem, starkcore_errors **errors);
 /* Stark's public key PEM from GET /public-key?limit=1, cached per client unless refresh is
-   nonzero. Exposed so a host can pre-warm or pin it. */
+   nonzero. Exposed so a host can pre-warm or pin it. Writes the client's cache under its
+   lock, so concurrent calls on one client are safe; see the threading contract above. */
 
 /* ------------------------------------------------------ api and casing */
 
@@ -548,7 +578,9 @@ STARKCORE_API int STARKCORE_CALL starkcore_json_set_json(starkcore_json *object,
 /* Sets or replaces a member with a nested document; TAKES OWNERSHIP of value. */
 
 STARKCORE_API int STARKCORE_CALL starkcore_json_append(starkcore_json *array, starkcore_json *value);
-/* Appends to an array; TAKES OWNERSHIP of value. */
+/* Appends to an array; TAKES OWNERSHIP of value, on failure as well as on success, so one
+   error handler serves this and starkcore_json_set_json alike. The single exception is
+   value == array, which is refused and left alone because the caller still owns it. */
 
 STARKCORE_API int STARKCORE_CALL starkcore_json_clone(const starkcore_json *json, starkcore_json **out);
 /* Deep copy, so a borrowed stream entity can outlive its page. */

@@ -1,0 +1,13 @@
+# cJSON keeps the position of the last parse failure in a file-scope
+# global_error (vendor/cJSON.c:92, written at :1110), which several threads
+# parsing at once necessarily race on.
+#
+# Suppressed rather than fixed, deliberately and after review: the race is
+# write-only. cJSON_GetErrorPtr, the only reader, has zero callers in this tree,
+# the symbol is hidden and unexported, and no return code or wire byte depends
+# on it. vendor/cJSON.c is verbatim upstream, and patching it would put this
+# repo on a fork of its own dependency for a value nothing reads.
+#
+# Narrow on purpose: it names the one function, so a race anywhere else in the
+# parser - the code that consumes untrusted webhook bytes - still fails the run.
+race:starkcore_cJSON_ParseWithLengthOpts

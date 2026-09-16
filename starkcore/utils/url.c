@@ -43,8 +43,14 @@ static int valueToString(const cJSON *value, char **buffer, size_t *length, size
     }
     if (cJSON_IsNumber(value)) {
         char text[64];
+        /* str(int) for anything a double still names exactly, str(float)
+           otherwise. Neither route touches a radix character, so no locale can
+           reach the query string; %.0f used to serve the first case, and the
+           cut-off below 2^53 turned an id into "5656565656565656.0". */
         if (starkcoreIsIntegral(value->valuedouble)) {
-            snprintf(text, sizeof(text), "%.0f", value->valuedouble);
+            if (starkcoreFormatIntegral(value->valuedouble, text, sizeof(text)) != STARKCORE_OK) {
+                return STARKCORE_ERROR_INTERNAL;
+            }
         } else if (starkcoreFormatNumberPython(value->valuedouble, text, sizeof(text)) != STARKCORE_OK) {
             return STARKCORE_ERROR_INTERNAL;
         }
@@ -68,6 +74,9 @@ static int quotePlus(const char *text, char **buffer, size_t *length, size_t *ca
 {
     static const char hex[] = "0123456789ABCDEF";
     const unsigned char *cursor;
+    if (text == NULL) {
+        return STARKCORE_OK;
+    }
     for (cursor = (const unsigned char *)text; *cursor != '\0'; cursor++) {
         unsigned char character = *cursor;
         int status;
@@ -114,6 +123,13 @@ int starkcore_url_encode(const starkcore_json *query, char **out)
         return status;
     }
     params = STARKCORE_TO_CJSON(cast);
+    /* url.py iterates params.items(), so anything but a mapping raises there.
+       Here the members of an array carry no name and the encoder would walk
+       into a NULL key, so a non-object query is refused at the boundary. */
+    if (!cJSON_IsObject(params)) {
+        starkcore_json_free(cast);
+        return STARKCORE_ERROR_ARGUMENT;
+    }
 
     expand = cJSON_GetObjectItemCaseSensitive(params, "expand");
     if (cJSON_IsArray(expand)) {
@@ -143,6 +159,10 @@ int starkcore_url_encode(const starkcore_json *query, char **out)
         char *value = NULL;
         size_t valueLength = 0;
         size_t valueCapacity = 0;
+        /* Defence in depth behind the object check above. */
+        if (member->string == NULL) {
+            continue;
+        }
         status = starkcoreAppend(&buffer, &length, &capacity, length == 0 ? "?" : "&", 1);
         if (status == STARKCORE_OK) { status = quotePlus(member->string, &buffer, &length, &capacity); }
         if (status == STARKCORE_OK) { status = starkcoreAppend(&buffer, &length, &capacity, "=", 1); }

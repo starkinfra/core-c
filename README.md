@@ -19,9 +19,44 @@ how `core-python` works too, where the `requests` verb is injected into
 proxy configuration and trust store, and nothing here needs a CA bundle on
 disk.
 
-A host that wants a working client in one line links the optional libcurl
-transport (`make curl`) and installs `starkcore_transport_curl`. Signing and
-request building work with no transport at all.
+A host that wants a working client in one line takes the optional libcurl
+transport and installs `starkcore_transport_curl`. `make curl` builds it in
+both forms, because a static archive is unreachable from a host that loads a
+shared library:
+
+- `libstarkcore_curl.a` — for a C or Go-cgo host that links statically.
+- `libstarkcore_curl.dylib`, or `libstarkcore_curl.so.1` on Linux — for a
+  .NET `DllImport`, Delphi, Python `ctypes` or any other host that resolves
+  symbols at load time. It exports exactly one symbol,
+  `starkcore_transport_curl`, and links `libstarkcore` in, so loading it is
+  enough.
+
+Signing and request building work with no transport at all.
+
+### Threading
+
+There is no library-wide lock and no global state, so what may be shared is a
+property of each handle. `include/starkcore.h` carries the contract in full;
+in short:
+
+- **`starkcore_user` and `starkcore_client` may be shared across threads.**
+  Both are immutable once built, and the one piece of mutable state behind a
+  client — the cached Stark public key — is guarded by a lock the client owns.
+  Concurrent `starkcore_parse_verify` calls on one client are safe, which is
+  what a threaded webhook handler needs.
+- **Every other handle is single-owner**: `starkcore_request`,
+  `starkcore_response`, `starkcore_headers`, `starkcore_json`,
+  `starkcore_errors` and `starkcore_stream`. One thread builds and frees each;
+  a stream in particular holds the page and cursor of an iteration in progress.
+- `starkcore_parse_verify` and `starkcore_parse_public_key` **write** to the
+  client: they fetch and cache the public key, and a signature mismatch makes
+  them replace it. They take a `const starkcore_client *` because the client
+  itself is unchanged — the cache it points at is not — and they take the
+  cache lock across both the read and the replace.
+- The client's setters are **not** locked. Configure a client on one thread
+  before publishing it to others.
+- The host's `starkcore_transport_fn` must be reentrant, since several threads
+  may be inside it at once on one shared client.
 
 ### Fidelity
 
@@ -32,26 +67,90 @@ that is not JSON reported as an encoding error, `"boy"` pluralised as
 `"boies"`. The one internal difference is that the public-key cache lives on
 the client rather than in a process-wide global; the wire is unchanged.
 
+Three divergences from `core-python` are known. The first two are fail-closed
+— this library rejects where `core-python` accepts; the third runs the other
+way and is stated here so nobody has to rediscover it:
+
+- **Integers above 2^53, and integral floats, in a query string.** Python's
+  `json` keeps `int` and `float` apart by how the token is spelled; every
+  number here is one C `double`, so `str(0.0)` and `str(0)` are no longer
+  distinguishable by the time `starkcore_url_encode` sees the value. The
+  header promises exactness below 2^53 and that is what it delivers. Request
+  bodies are unaffected: an integer token is copied through verbatim.
+- **Lone surrogates, and the literal tokens `Infinity` and `NaN`, in webhook
+  content.** `json.loads` accepts an unpaired `\uD800` and those literals; the
+  vendored cJSON used to pre-validate content does not, so such a document
+  fails verification instead of being normalized. An out-of-range number such
+  as `1e400` is not in this class: it is normalized to `Infinity`, byte for
+  byte as Python prints it — which also means the normalized text is not
+  itself re-parseable here, exactly as Python's `loads` would refuse it.
+- **Malformed number tokens in `starkcore_json_parse`.** The signature
+  normalizer refuses `00`, `1.` and `0123` the way `json.loads` does, but the
+  plain parser accepts them and reads `0`, `1` and `123`, where Python raises.
+  A body reaches the parser only after its signature verified, and Stark's
+  servers emit `json.dumps` output that never spells these tokens, so the
+  divergence is not reachable by an attacker; it is a difference a caller
+  parsing its own JSON with this library should know about.
+
+### Platforms
+
+Built and tested on macOS and Linux, on both CI and developer machines.
+
+**Windows is ABI-prepared, unsupported and untested.** The header avoids
+`long`, defines `STARKCORE_API` through `__declspec` and `STARKCORE_CALL` as
+`__cdecl`, mandates `starkcore_free` because the two runtimes may differ, and
+`starkcore/utils/auth.c` implements the clock with `GetSystemTimeAsFileTime`.
+None of that has ever been compiled: there is no CMake, nmake or `.vcxproj`
+file and no `windows-latest` CI job. Whoever ports the build will be the first
+person to compile the `FILETIME` branch that produces the `Access-Time` in
+every signed request, and should treat it accordingly. The code is kept because
+it is the right shape, not because it is known to work.
+
+### Security
+
+See [SECURITY.md](SECURITY.md) for the private reporting path, the scope, and
+an explicit list of what this library does and does not defend against.
+
 ### Installation
 
 ```bash
-make            # libstarkcore.a
-make shared     # libstarkcore.dylib, or libstarkcore.so.1 on Linux
-make curl       # libstarkcore_curl.a, the optional libcurl transport
-make test       # build and run the suite; no network is used
+make               # libstarkcore.a
+make shared        # libstarkcore.dylib, or libstarkcore.so.1 on Linux
+make curl          # libstarkcore_curl.a and the shared transport
+make test          # build and run the suite; no network is used
+make install       # headers, libraries and starkcore.pc under PREFIX
 ```
+
+`make install` honours `PREFIX` (default `/usr/local`) and `DESTDIR`, and on
+ELF creates both the `libstarkcore.so.1` soname and the unversioned
+`libstarkcore.so` that `DllImport("starkcore")`,
+`ctypes.util.find_library("starkcore")` and `cgo -lstarkcore` probe for. The
+generated `starkcore.pc` makes `pkg-config --cflags --libs starkcore` work.
+The version and the soname are both derived from `STARKCORE_VERSION` in
+`include/starkcore.h`, which is also what `starkcore_version()` returns.
 
 Dependencies: `libstarkecdsa` (an `ecdsa-c` checkout beside this one, or an
 install) and `libsecp256k1`. Point at them with `ECDSA_PREFIX` and
 `SECP256K1_PREFIX`. cJSON is vendored under `vendor/` with every symbol
-prefixed, so a host that links its own copy does not collide.
+prefixed, so a host that links its own copy does not collide. The works
+embedded or linked by the artifacts are listed in
+[THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).
 
 ### Sample
 
 ```c
-#include <string.h>
 #include <stdio.h>
 #include "starkcore.h"
+
+/* Every function returns STARKCORE_OK or a negative code. Checking is not
+   optional: on failure the out parameter is left NULL, and the accessors
+   return NULL for a NULL handle, so an unchecked status turns into a NULL
+   passed to printf a few lines later. */
+static int fail(const char *what, int status)
+{
+    fprintf(stderr, "%s: %s\n", what, starkcore_strerror(status));
+    return 1;
+}
 
 int main(void)
 {
@@ -60,13 +159,23 @@ int main(void)
     starkcore_client *client = NULL;
     starkcore_request *request = NULL;
     const starkcore_headers *headers;
+    int status;
     int index;
 
-    starkcore_project_new("5656565656565656", STARKCORE_ENVIRONMENT_SANDBOX, pem, &project);
-    starkcore_client_new(STARKCORE_HOST_BANK, "2.35.0", project, &client);
+    status = starkcore_project_new("5656565656565656", STARKCORE_ENVIRONMENT_SANDBOX, pem, &project);
+    if (status != STARKCORE_OK) { return fail("project", status); }
+
+    status = starkcore_client_new(STARKCORE_HOST_BANK, "2.35.0", project, &client);
+    if (status != STARKCORE_OK) { starkcore_user_free(project); return fail("client", status); }
 
     /* everything a host needs to make the call with its own HTTP stack */
-    starkcore_request_build(client, STARKCORE_METHOD_GET, "balance", NULL, 0, NULL, NULL, &request);
+    status = starkcore_request_build(client, STARKCORE_METHOD_GET, "balance", NULL, 0, NULL, NULL, &request);
+    if (status != STARKCORE_OK) {
+        starkcore_client_free(client);
+        starkcore_user_free(project);
+        return fail("request", status);
+    }
+
     printf("GET %s\n", starkcore_request_url(request));
     headers = starkcore_request_headers(request);
     for (index = 0; index < starkcore_headers_count(headers); index++) {
@@ -80,15 +189,44 @@ int main(void)
 }
 ```
 
-Every function returns `STARKCORE_OK` or a negative code described by
-`starkcore_strerror`. Every buffer the library returns is released with
-`starkcore_free`.
+Every buffer the library returns is released with `starkcore_free`, never the
+caller's `free`.
 
 ### Run unit tests
 
 ```bash
-make test
+make test          # the suite, against core-python's golden output
+make test-curl     # the bundled transport against a loopback server
+make tsan          # the public-key cache under 8 concurrent verifiers
+make fuzz          # libFuzzer over the JSON entry points (clang; FUZZ_SECONDS=60)
+make fuzz-replay   # the same harness over the committed corpus, any compiler
+make check-exports # every exported symbol of every artifact
 ```
 
-`tests/fixtures/expected.json` is regenerated by running `core-python` over
-the inputs in `tests/test.c`; do not edit it by hand.
+The sanitizer build is what CI runs, and reaches the vendored parser too:
+
+```bash
+make clean && make test \
+  CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" \
+  TEST_CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer"
+```
+
+### The golden fixture
+
+`tests/fixtures/expected.json` is generated, not written. Every string the
+suite compares against is what `core-python` itself returned:
+
+```bash
+PYTHONPATH=../../starkinfra/core-python:../../starkbank/ecdsa-python \
+  python3 tests/tools/generateExpected.py            # rewrite it
+PYTHONPATH=... python3 tests/tools/generateExpected.py --check   # fail on any diff
+```
+
+Do not edit it by hand — CI regenerates it from the pinned `starkcore` and
+`starkbank-ecdsa` releases and fails on a diff. The inputs live in the
+generator, the outputs come from `core-python`, and the `_generator` key
+records the package and interpreter versions that produced the file. One value
+is deliberately kept rather than regenerated: `auth.signature`. ecdsa-python's
+RFC 6979 is hedged with fresh entropy, so signing the same message twice gives
+different bytes; the generator keeps the committed signature as long as
+ecdsa-python still verifies it, which is what makes the file byte-stable.

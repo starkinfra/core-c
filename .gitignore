@@ -10,10 +10,16 @@
 *.idea/
 
 tests/run
+tests/curl
+tests/thread
+tests/fuzz/run
+tests/fuzz/replay
 build/
 tests/run-shared
 exports.txt
 exports.map
+exports.curl.txt
+exports.curl.map
 *.pc
 *.d
 exports.unexpected

@@ -84,6 +84,13 @@ static int fetchPage(starkcore_stream *stream, starkcore_errors **errors)
         return status;
     }
     stream->fetchedOnce = 1;
+    /* rest.py:46 is "if not cursor", and "" is falsy in python: an empty cursor
+       ends the stream exactly as a missing one does. Treating it as a real
+       cursor re-requested the same page forever, driven by the server's reply. */
+    if (cursor != NULL && cursor[0] == '\0') {
+        free(cursor);
+        cursor = NULL;
+    }
 
     if (stream->hasLimit && stream->limit > 0) {
         stream->limit -= 100;

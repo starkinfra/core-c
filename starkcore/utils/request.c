@@ -33,6 +33,11 @@ int starkcore_client_new(int host, const char *sdk_version, const starkcore_user
         starkcore_client_free(client);
         return STARKCORE_ERROR_MEMORY;
     }
+    /* Before the client is reachable by any other thread. */
+    if (starkcoreLockInit(&client->cache->lock) != STARKCORE_OK) {
+        starkcore_client_free(client);
+        return STARKCORE_ERROR_INTERNAL;
+    }
     *out = client;
     return STARKCORE_OK;
 }

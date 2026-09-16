@@ -45,9 +45,37 @@ static int fetchPublicKey(const starkcore_client *client, char **out, starkcore_
     return *out == NULL ? STARKCORE_ERROR_MEMORY : STARKCORE_OK;
 }
 
+/* Copy the cached PEM out under the lock. No borrowed pointer escapes it, so a
+   concurrent refresh can free the slot the moment we release. */
+static char *copyCached(const starkcore_client *client, int *present)
+{
+    char *copy = NULL;
+    starkcoreLockAcquire(&client->cache->lock);
+    *present = client->cache->publicKeyPem != NULL;
+    if (*present) {
+        copy = starkcoreStrdup(client->cache->publicKeyPem);
+    }
+    starkcoreLockRelease(&client->cache->lock);
+    return copy;
+}
+
+/* Install a freshly fetched PEM and hand back a private copy, both under the
+   lock: the free of the previous value is what raced with copyCached. */
+static char *replaceCached(const starkcore_client *client, char *pem)
+{
+    char *copy;
+    starkcoreLockAcquire(&client->cache->lock);
+    free(client->cache->publicKeyPem);
+    client->cache->publicKeyPem = pem;
+    copy = starkcoreStrdup(pem);
+    starkcoreLockRelease(&client->cache->lock);
+    return copy;
+}
+
 int starkcore_parse_public_key(const starkcore_client *client, int refresh, char **out_pem, starkcore_errors **errors)
 {
     char *pem = NULL;
+    int present = 0;
     int status;
 
     if (client == NULL || out_pem == NULL) {
@@ -56,17 +84,17 @@ int starkcore_parse_public_key(const starkcore_client *client, int refresh, char
     if (errors != NULL) {
         *errors = NULL;
     }
-    if (client->cache->publicKeyPem != NULL && !refresh) {
-        *out_pem = starkcoreStrdup(client->cache->publicKeyPem);
-        return *out_pem == NULL ? STARKCORE_ERROR_MEMORY : STARKCORE_OK;
+    if (!refresh) {
+        *out_pem = copyCached(client, &present);
+        if (present) {
+            return *out_pem == NULL ? STARKCORE_ERROR_MEMORY : STARKCORE_OK;
+        }
     }
     status = fetchPublicKey(client, &pem, errors);
     if (status != STARKCORE_OK) {
         return status;
     }
-    free(client->cache->publicKeyPem);
-    client->cache->publicKeyPem = pem;
-    *out_pem = starkcoreStrdup(pem);
+    *out_pem = replaceCached(client, pem);
     return *out_pem == NULL ? STARKCORE_ERROR_MEMORY : STARKCORE_OK;
 }
 
