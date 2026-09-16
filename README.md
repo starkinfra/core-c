@@ -67,9 +67,9 @@ that is not JSON reported as an encoding error, `"boy"` pluralised as
 `"boies"`. The one internal difference is that the public-key cache lives on
 the client rather than in a process-wide global; the wire is unchanged.
 
-Two divergences are known and cannot be closed by this ABI. Both are
-fail-closed — this library rejects where `core-python` accepts, never the
-reverse:
+Three divergences from `core-python` are known. The first two are fail-closed
+— this library rejects where `core-python` accepts; the third runs the other
+way and is stated here so nobody has to rediscover it:
 
 - **Integers above 2^53, and integral floats, in a query string.** Python's
   `json` keeps `int` and `float` apart by how the token is spelled; every
@@ -77,10 +77,20 @@ reverse:
   distinguishable by the time `starkcore_url_encode` sees the value. The
   header promises exactness below 2^53 and that is what it delivers. Request
   bodies are unaffected: an integer token is copied through verbatim.
-- **Lone surrogates and non-finite numbers in webhook content.** `json.loads`
-  accepts an unpaired `\uD800` and the literal `Infinity`; the vendored cJSON
-  used to pre-validate content does not, so such a document fails verification
-  instead of being normalized.
+- **Lone surrogates, and the literal tokens `Infinity` and `NaN`, in webhook
+  content.** `json.loads` accepts an unpaired `\uD800` and those literals; the
+  vendored cJSON used to pre-validate content does not, so such a document
+  fails verification instead of being normalized. An out-of-range number such
+  as `1e400` is not in this class: it is normalized to `Infinity`, byte for
+  byte as Python prints it — which also means the normalized text is not
+  itself re-parseable here, exactly as Python's `loads` would refuse it.
+- **Malformed number tokens in `starkcore_json_parse`.** The signature
+  normalizer refuses `00`, `1.` and `0123` the way `json.loads` does, but the
+  plain parser accepts them and reads `0`, `1` and `123`, where Python raises.
+  A body reaches the parser only after its signature verified, and Stark's
+  servers emit `json.dumps` output that never spells these tokens, so the
+  divergence is not reachable by an attacker; it is a difference a caller
+  parsing its own JSON with this library should know about.
 
 ### Platforms
 
