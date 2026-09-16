@@ -11,10 +11,11 @@ on:
 # The ecdsa-c checkout is pinned to a tag rather than tracking `development`,
 # so a green build corresponds to a fixed dependency revision.
 #
-# NOTE: every job below is red until starkbank/ecdsa-c is public. The automatic
-# GITHUB_TOKEN is scoped to this repository and cannot read a different private
-# one, and a fork PR - the normal contribution path for a public repo - gets an
-# even more restricted token. Publish ecdsa-c before or together with core-c.
+# ecdsa-c is private while the C programme is unannounced, and the automatic
+# GITHUB_TOKEN is scoped to this repository, so its checkout reads with
+# STARK_SIBLINGS_TOKEN (fine-grained, contents:read on starkbank/ecdsa-c) and
+# falls back to the automatic token once it is public. A fork PR has neither.
+# starkinfra requires SHA-pinned actions: keep the sha, bump via the comment.
 env:
   ECDSA_C_REF: v0.1.0
   # The regenerate-and-diff job compares bytes, and the fixture stamps the
@@ -31,13 +32,14 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: starkinfra/core-c
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: starkbank/ecdsa-c
+          token: ${{ secrets.STARK_SIBLINGS_TOKEN || github.token }}
           ref: ${{ env.ECDSA_C_REF }}
           path: starkbank/ecdsa-c
 
@@ -96,13 +98,14 @@ jobs:
   thread-sanitizer:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: starkinfra/core-c
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: starkbank/ecdsa-c
+          token: ${{ secrets.STARK_SIBLINGS_TOKEN || github.token }}
           ref: ${{ env.ECDSA_C_REF }}
           path: starkbank/ecdsa-c
 
@@ -122,13 +125,14 @@ jobs:
   fuzz:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           path: starkinfra/core-c
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           repository: starkbank/ecdsa-c
+          token: ${{ secrets.STARK_SIBLINGS_TOKEN || github.token }}
           ref: ${{ env.ECDSA_C_REF }}
           path: starkbank/ecdsa-c
 
@@ -149,9 +153,9 @@ jobs:
   golden-fixture:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: ${{ env.GENERATOR_PYTHON }}
 
