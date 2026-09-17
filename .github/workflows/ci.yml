@@ -195,5 +195,5 @@ jobs:
           echo #include "starkcore.h" > %TEMP%\header.c
           echo int main(void) { return 0; } >> %TEMP%\header.c
           cl /nologo /TC /W4 /permissive- /c /Iinclude /I..\..\starkbank\ecdsa-c\include %TEMP%\header.c /Fo%TEMP%\header.obj
-          cl /nologo /TC /W4 /permissive- /c /Iinclude /Istarkcore /Ivendor /I..\..\starkbank\ecdsa-c\include /FIvendor\cjson_prefix.h /DCJSON_NESTING_LIMIT=64 /DENABLE_LOCALES vendor\cJSON.c /Fo%TEMP%\cJSON.obj
-          cl /nologo /TC /W4 /permissive- /std:c11 /c /Iinclude /Istarkcore /Ivendor /I..\..\starkbank\ecdsa-c\include starkcore\*.c starkcore\utils\*.c starkcore\user\*.c /Fo%TEMP%\\
+          cl /nologo /TC /W4 /permissive- /c /Iinclude /Istarkcore /Ivendor /I..\..\starkbank\ecdsa-c\include /FIcjson_prefix.h /DCJSON_NESTING_LIMIT=64 /DENABLE_LOCALES /D_CRT_SECURE_NO_WARNINGS vendor\cJSON.c /Fo%TEMP%\cJSON.obj
+          cl /nologo /TC /W4 /permissive- /std:c11 /D_CRT_SECURE_NO_WARNINGS /c /Iinclude /Istarkcore /Ivendor /I..\..\starkbank\ecdsa-c\include starkcore\*.c starkcore\utils\*.c starkcore\user\*.c /Fo%TEMP%\\
