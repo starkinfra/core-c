@@ -58,7 +58,7 @@ jobs:
           fi
 
       - name: Build ecdsa-c
-        run: make -C starkbank/ecdsa-c
+        run: make -C starkbank/ecdsa-c CFLAGS="-O2 -fPIC"
 
       - name: Suite against core-python golden output
         run: make -C starkinfra/core-c test
@@ -115,7 +115,7 @@ jobs:
           sudo apt-get install -y libsecp256k1-dev clang
 
       - name: Build ecdsa-c
-        run: make -C starkbank/ecdsa-c
+        run: make -C starkbank/ecdsa-c CFLAGS="-O2 -fPIC"
 
       - name: Public-key cache under concurrent verifiers
         run: make -C starkinfra/core-c tsan CC=clang
@@ -142,7 +142,7 @@ jobs:
           sudo apt-get install -y libsecp256k1-dev clang
 
       - name: Build ecdsa-c
-        run: make -C starkbank/ecdsa-c
+        run: make -C starkbank/ecdsa-c CFLAGS="-O2 -fPIC"
 
       - name: libFuzzer over the JSON entry points
         run: make -C starkinfra/core-c fuzz CC=clang FUZZ_SECONDS=60
