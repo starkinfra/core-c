@@ -168,3 +168,32 @@ jobs:
 
       - name: Regenerate and diff
         run: python tests/tools/generateExpected.py --check
+
+  # Compile-only gate for the Windows branches (FILETIME clock, CRITICAL_SECTION
+  # lock, __declspec exports). MSVC is located with vswhere because the
+  # organization allows only GitHub-owned actions; linking and the suite still
+  # need a libsecp256k1 for Windows and stay unsupported.
+  windows-compile:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: starkinfra/core-c
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: starkbank/ecdsa-c
+          token: ${{ secrets.STARK_SIBLINGS_TOKEN || github.token }}
+          ref: ${{ env.ECDSA_C_REF }}
+          path: starkbank/ecdsa-c
+
+      - name: Public header as its own translation unit, then every source under /TC /W4 /permissive-
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cd starkinfra\core-c
+          echo #include "starkcore.h" > %TEMP%\header.c
+          echo int main(void) { return 0; } >> %TEMP%\header.c
+          cl /nologo /TC /W4 /permissive- /c /Iinclude /I..\..\starkbank\ecdsa-c\include %TEMP%\header.c /Fo%TEMP%\header.obj
+          cl /nologo /TC /W4 /permissive- /c /Iinclude /Istarkcore /Ivendor /I..\..\starkbank\ecdsa-c\include /FIvendor\cjson_prefix.h /DCJSON_NESTING_LIMIT=64 /DENABLE_LOCALES vendor\cJSON.c /Fo%TEMP%\cJSON.obj
+          cl /nologo /TC /W4 /permissive- /std:c11 /c /Iinclude /Istarkcore /Ivendor /I..\..\starkbank\ecdsa-c\include starkcore\*.c starkcore\utils\*.c starkcore\user\*.c /Fo%TEMP%\\
