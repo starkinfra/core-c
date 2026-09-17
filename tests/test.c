@@ -499,6 +499,7 @@ static void testRequestBuild(void)
           starkcore_request_build(client, STARKCORE_METHOD_GET, "balance", NULL, 0, NULL, NULL, &request) == STARKCORE_OK
           && starkcore_request_send(client, request, NULL) == STARKCORE_ERROR_NO_TRANSPORT, NULL);
     starkcore_request_free(request);
+    request = NULL;
 
     {
         starkcore_client *production = NULL;
@@ -513,6 +514,7 @@ static void testRequestBuild(void)
               && equalStrings(starkcore_headers_get(starkcore_request_headers(request), "Accept-Language"), "pt-BR"),
               request ? starkcore_request_url(request) : NULL);
         starkcore_request_free(request);
+        request = NULL;
         starkcore_client_free(production);
         starkcore_user_free(prodUser);
     }
@@ -887,6 +889,7 @@ static void testLocale(void)
                                        starkcore_headers_get(starkcore_request_headers(request), "Access-Signature")) == STARKCORE_OK, message);
         starkcore_free(message);
         starkcore_request_free(request);
+        request = NULL;
         starkcore_json_free(payload);
         starkcore_client_free(client);
         starkcore_user_free(project);

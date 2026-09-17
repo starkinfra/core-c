@@ -100,10 +100,12 @@ Built and tested on macOS and Linux, on both CI and developer machines.
 `long`, defines `STARKCORE_API` through `__declspec` and `STARKCORE_CALL` as
 `__cdecl`, mandates `starkcore_free` because the two runtimes may differ, and
 `starkcore/utils/auth.c` implements the clock with `GetSystemTimeAsFileTime`.
-None of that has ever been compiled: there is no CMake, nmake or `.vcxproj`
-file and no `windows-latest` CI job. Whoever ports the build will be the first
-person to compile the `FILETIME` branch that produces the `Access-Time` in
-every signed request, and should treat it accordingly. The code is kept because
+It compiles: the `windows-compile` CI job runs MSVC over the public header and
+every source (`/TC /W4 /permissive-`), so the `FILETIME` branch that produces
+the `Access-Time` in every signed request is at least a valid translation unit.
+It has never been linked or run: there is no CMake, nmake or `.vcxproj` file
+and no libsecp256k1 for Windows in CI. Whoever ports the build should treat the
+Windows branches as unexecuted code. The code is kept because
 it is the right shape, not because it is known to work.
 
 ### Security

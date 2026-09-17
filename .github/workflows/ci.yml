@@ -11,10 +11,11 @@ on:
 # The ecdsa-c checkout is pinned to a tag rather than tracking `development`,
 # so a green build corresponds to a fixed dependency revision.
 #
-# NOTE: every job below is red until starkbank/ecdsa-c is public. The automatic
-# GITHUB_TOKEN is scoped to this repository and cannot read a different private
-# one, and a fork PR - the normal contribution path for a public repo - gets an
-# even more restricted token. Publish ecdsa-c before or together with core-c.
+# ecdsa-c is private while the C programme is unannounced, and the automatic
+# GITHUB_TOKEN is scoped to this repository, so its checkout reads with
+# STARK_SIBLINGS_TOKEN (fine-grained, contents:read on starkbank/ecdsa-c) and
+# falls back to the automatic token once it is public. A fork PR has neither.
+# starkinfra requires SHA-pinned actions: keep the sha, bump via the comment.
 env:
   ECDSA_C_REF: v0.1.0
   # The regenerate-and-diff job compares bytes, and the fixture stamps the
@@ -31,13 +32,14 @@ jobs:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           path: starkinfra/core-c
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: starkbank/ecdsa-c
+          token: ${{ secrets.STARK_SIBLINGS_TOKEN || github.token }}
           ref: ${{ env.ECDSA_C_REF }}
           path: starkbank/ecdsa-c
 
@@ -56,7 +58,7 @@ jobs:
           fi
 
       - name: Build ecdsa-c
-        run: make -C starkbank/ecdsa-c
+        run: make -C starkbank/ecdsa-c CFLAGS="-O2 -fPIC"
 
       - name: Suite against core-python golden output
         run: make -C starkinfra/core-c test
@@ -96,13 +98,14 @@ jobs:
   thread-sanitizer:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           path: starkinfra/core-c
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: starkbank/ecdsa-c
+          token: ${{ secrets.STARK_SIBLINGS_TOKEN || github.token }}
           ref: ${{ env.ECDSA_C_REF }}
           path: starkbank/ecdsa-c
 
@@ -112,7 +115,7 @@ jobs:
           sudo apt-get install -y libsecp256k1-dev clang
 
       - name: Build ecdsa-c
-        run: make -C starkbank/ecdsa-c
+        run: make -C starkbank/ecdsa-c CFLAGS="-O2 -fPIC"
 
       - name: Public-key cache under concurrent verifiers
         run: make -C starkinfra/core-c tsan CC=clang
@@ -122,13 +125,14 @@ jobs:
   fuzz:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           path: starkinfra/core-c
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: starkbank/ecdsa-c
+          token: ${{ secrets.STARK_SIBLINGS_TOKEN || github.token }}
           ref: ${{ env.ECDSA_C_REF }}
           path: starkbank/ecdsa-c
 
@@ -138,7 +142,7 @@ jobs:
           sudo apt-get install -y libsecp256k1-dev clang
 
       - name: Build ecdsa-c
-        run: make -C starkbank/ecdsa-c
+        run: make -C starkbank/ecdsa-c CFLAGS="-O2 -fPIC"
 
       - name: libFuzzer over the JSON entry points
         run: make -C starkinfra/core-c fuzz CC=clang FUZZ_SECONDS=60
@@ -149,9 +153,9 @@ jobs:
   golden-fixture:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: ${{ env.GENERATOR_PYTHON }}
 
@@ -164,3 +168,32 @@ jobs:
 
       - name: Regenerate and diff
         run: python tests/tools/generateExpected.py --check
+
+  # Compile-only gate for the Windows branches (FILETIME clock, CRITICAL_SECTION
+  # lock, __declspec exports). MSVC is located with vswhere because the
+  # organization allows only GitHub-owned actions; linking and the suite still
+  # need a libsecp256k1 for Windows and stay unsupported.
+  windows-compile:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          path: starkinfra/core-c
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          repository: starkbank/ecdsa-c
+          token: ${{ secrets.STARK_SIBLINGS_TOKEN || github.token }}
+          ref: ${{ env.ECDSA_C_REF }}
+          path: starkbank/ecdsa-c
+
+      - name: Public header as its own translation unit, then every source under /TC /W4 /permissive-
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cd starkinfra\core-c
+          echo #include "starkcore.h" > %TEMP%\header.c
+          echo int main(void) { return 0; } >> %TEMP%\header.c
+          cl /nologo /TC /W4 /permissive- /c /Iinclude /I..\..\starkbank\ecdsa-c\include %TEMP%\header.c /Fo%TEMP%\header.obj
+          cl /nologo /TC /W4 /permissive- /c /Iinclude /Istarkcore /Ivendor /I..\..\starkbank\ecdsa-c\include /FIcjson_prefix.h /DCJSON_NESTING_LIMIT=64 /DENABLE_LOCALES /D_CRT_SECURE_NO_WARNINGS vendor\cJSON.c /Fo%TEMP%\cJSON.obj
+          cl /nologo /TC /W4 /permissive- /std:c11 /D_CRT_SECURE_NO_WARNINGS /c /Iinclude /Istarkcore /Ivendor /I..\..\starkbank\ecdsa-c\include starkcore\*.c starkcore\utils\*.c starkcore\user\*.c /Fo%TEMP%\\

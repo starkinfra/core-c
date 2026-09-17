@@ -16,7 +16,7 @@
 #include <string.h>
 #include "../internal.h"
 
-static int min(int left, int right)
+static int smallerOf(int left, int right)
 {
     return left < right ? left : right;
 }
@@ -44,7 +44,7 @@ int starkcore_stream_new(const starkcore_client *client, const char *resource_na
     }
     status = starkcore_json_new_object(&stream->query);
     if (status == STARKCORE_OK && stream->hasLimit) {
-        status = starkcore_json_set_number(stream->query, "limit", min(limit, 100));
+        status = starkcore_json_set_number(stream->query, "limit", smallerOf(limit, 100));
     }
     /* limit_query.update(query): the caller's keys override, in the caller's order */
     if (status == STARKCORE_OK && query != NULL) {
@@ -94,7 +94,7 @@ static int fetchPage(starkcore_stream *stream, starkcore_errors **errors)
 
     if (stream->hasLimit && stream->limit > 0) {
         stream->limit -= 100;
-        starkcore_json_set_number(stream->query, "limit", min(stream->limit, 100));
+        starkcore_json_set_number(stream->query, "limit", smallerOf(stream->limit, 100));
     }
     free(stream->cursor);
     stream->cursor = cursor;
