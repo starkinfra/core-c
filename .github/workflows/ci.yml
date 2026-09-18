@@ -2,13 +2,13 @@ name: CI
 
 on:
   push:
-    branches: [development]
+    branches: [master]
   pull_request:
 
 # core-c links libstarkecdsa from a sibling checkout, the same layout the
 # Makefile's ECDSA_PREFIX default expects on a developer machine.
 #
-# The ecdsa-c checkout is pinned to a tag rather than tracking `development`,
+# The ecdsa-c checkout is pinned to a tag rather than tracking `master`,
 # so a green build corresponds to a fixed dependency revision.
 #
 # ecdsa-c is private while the C programme is unannounced, and the automatic
