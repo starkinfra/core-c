@@ -58,6 +58,14 @@ Given a version number MAJOR.MINOR.PATCH, increment:
 - `THIRD-PARTY-NOTICES` and `SECURITY.md`
 - Tests for the 27 public entry points that had none
 
+## [0.1.1] - 2026-09-18
+### Fixed
+- The vendored cJSON no longer exports its 78 renamed functions from a Windows
+  DLL that links libstarkcore.a: cJSON.h defaults to `__declspec(dllexport)`
+  there, and an explicit export directive in an archive member survives the
+  linker's `--exclude-libs`, so `CJSON_HIDE_SYMBOLS` is defined for every
+  translation unit through `vendor/cjson_prefix.h`
+
 ## [0.1.0] - 2026-09-15
 ### Added
 - Request signing, URL and header assembly, User-Agent, Accept-Language

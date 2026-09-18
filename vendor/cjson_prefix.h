@@ -8,6 +8,12 @@
 #ifndef STARKCORE_CJSON_PREFIX_H
 #define STARKCORE_CJSON_PREFIX_H
 
+/* cJSON.h marks its API __declspec(dllexport) on Windows unless told otherwise,
+ * and an explicit export directive in an archive member survives the linker's
+ * --exclude-libs: a DLL linking libstarkcore.a exported all 78 renamed cJSON
+ * functions. Nothing outside this library may call them, so they are hidden. */
+#define CJSON_HIDE_SYMBOLS
+
 #define cJSON_AddArrayToObject starkcore_cJSON_AddArrayToObject
 #define cJSON_AddBoolToObject starkcore_cJSON_AddBoolToObject
 #define cJSON_AddFalseToObject starkcore_cJSON_AddFalseToObject
