@@ -13,6 +13,41 @@ Given a version number MAJOR.MINOR.PATCH, increment:
 
 
 ## [Unreleased]
+
+## [0.1.1] - 2026-09-18
+### Fixed
+- The vendored cJSON no longer exports its 78 renamed functions from a Windows
+  DLL that links libstarkcore.a: cJSON.h defaults to `__declspec(dllexport)`
+  there, and an explicit export directive in an archive member survives the
+  linker's `--exclude-libs`, so `CJSON_HIDE_SYMBOLS` is defined for every
+  translation unit through `vendor/cjson_prefix.h`
+
+## [0.1.0] - 2026-09-15
+### Added
+- Request signing, URL and header assembly, User-Agent, Accept-Language
+- Project, Organization, MarketplaceApp and public users
+- Transport callback interface; optional libcurl transport
+- REST shapes with envelope unwrapping, cursor pagination, status mapping
+- Inbound signature verification with the sorted-keys fallback and public-key cache
+- camelCase/snake_case/kebab-case, API cast, query-string encoding, wire date forms
+- Opaque JSON handle over vendored, symbol-prefixed cJSON 1.7.18
+- `STARKCORE_VERSION` in the public header; `starkcore_version()` and the ELF
+  soname both derive from it
+- Threading contract in the header and README
+- `install` / `uninstall` targets and a generated `starkcore.pc`
+- Shared libcurl transport (`libstarkcore_curl.dylib` / `.so.1`) so a host that
+  loads shared libraries can reach `starkcore_transport_curl`
+- `tests/tools/generateExpected.py`, which regenerates the golden fixture from
+  core-python and stamps the versions that produced it; CI regenerates and diffs
+- Golden fixture coverage for the 1e15 / 2^53 boundary, control bytes
+  U+007F-U+009F, NUL-bearing and duplicate keys, and pagination transcripts
+  recorded from core-python's own `get_stream`
+- `make tsan`, `make fuzz`, `make fuzz-replay` and `make test-curl`; the vendored
+  parser now receives `CFLAGS`, so CI sanitizers reach it
+- Header dependency tracking (`-MMD -MP`)
+- `THIRD-PARTY-NOTICES` and `SECURITY.md`
+- Tests for the 27 public entry points that had none
+
 ### Fixed
 - Public-key cache is locked across the read-copy and the free-replace, so an
   inbound webhook can no longer drive a use-after-free or a double free on the
@@ -39,39 +74,3 @@ Given a version number MAJOR.MINOR.PATCH, increment:
 - Private key material is scrubbed through a volatile pointer, which no
   optimizer may elide
 - ELF links add `-pthread`, which `libstarkecdsa` needs on glibc below 2.34
-
-### Added
-- `STARKCORE_VERSION` in the public header; `starkcore_version()` and the ELF
-  soname both derive from it
-- Threading contract in the header and README
-- `install` / `uninstall` targets and a generated `starkcore.pc`
-- Shared libcurl transport (`libstarkcore_curl.dylib` / `.so.1`) so a host that
-  loads shared libraries can reach `starkcore_transport_curl`
-- `tests/tools/generateExpected.py`, which regenerates the golden fixture from
-  core-python and stamps the versions that produced it; CI regenerates and diffs
-- Golden fixture coverage for the 1e15 / 2^53 boundary, control bytes
-  U+007F-U+009F, NUL-bearing and duplicate keys, and pagination transcripts
-  recorded from core-python's own `get_stream`
-- `make tsan`, `make fuzz`, `make fuzz-replay` and `make test-curl`; the vendored
-  parser now receives `CFLAGS`, so CI sanitizers reach it
-- Header dependency tracking (`-MMD -MP`)
-- `THIRD-PARTY-NOTICES` and `SECURITY.md`
-- Tests for the 27 public entry points that had none
-
-## [0.1.1] - 2026-09-18
-### Fixed
-- The vendored cJSON no longer exports its 78 renamed functions from a Windows
-  DLL that links libstarkcore.a: cJSON.h defaults to `__declspec(dllexport)`
-  there, and an explicit export directive in an archive member survives the
-  linker's `--exclude-libs`, so `CJSON_HIDE_SYMBOLS` is defined for every
-  translation unit through `vendor/cjson_prefix.h`
-
-## [0.1.0] - 2026-09-15
-### Added
-- Request signing, URL and header assembly, User-Agent, Accept-Language
-- Project, Organization, MarketplaceApp and public users
-- Transport callback interface; optional libcurl transport
-- REST shapes with envelope unwrapping, cursor pagination, status mapping
-- Inbound signature verification with the sorted-keys fallback and public-key cache
-- camelCase/snake_case/kebab-case, API cast, query-string encoding, wire date forms
-- Opaque JSON handle over vendored, symbol-prefixed cJSON 1.7.18
