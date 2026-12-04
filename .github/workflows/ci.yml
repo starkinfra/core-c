@@ -5,6 +5,11 @@ on:
     branches: [master]
   pull_request:
 
+# Read-only workflow token. Every checkout drops its credentials, so the sibling
+# PATs never sit in .git/config where a later make or test step could read them.
+permissions:
+  contents: read
+
 # core-c links libstarkecdsa from a sibling checkout, the same layout the
 # Makefile's ECDSA_PREFIX default expects on a developer machine.
 #
@@ -34,10 +39,12 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          persist-credentials: false
           path: starkinfra/core-c
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          persist-credentials: false
           repository: starkbank/ecdsa-c
           token: ${{ secrets.STARK_SIBLINGS_TOKEN || github.token }}
           ref: ${{ env.ECDSA_C_REF }}
@@ -100,10 +107,12 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          persist-credentials: false
           path: starkinfra/core-c
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          persist-credentials: false
           repository: starkbank/ecdsa-c
           token: ${{ secrets.STARK_SIBLINGS_TOKEN || github.token }}
           ref: ${{ env.ECDSA_C_REF }}
@@ -127,10 +136,12 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          persist-credentials: false
           path: starkinfra/core-c
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          persist-credentials: false
           repository: starkbank/ecdsa-c
           token: ${{ secrets.STARK_SIBLINGS_TOKEN || github.token }}
           ref: ${{ env.ECDSA_C_REF }}
@@ -154,6 +165,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
@@ -178,10 +191,12 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          persist-credentials: false
           path: starkinfra/core-c
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
+          persist-credentials: false
           repository: starkbank/ecdsa-c
           token: ${{ secrets.STARK_SIBLINGS_TOKEN || github.token }}
           ref: ${{ env.ECDSA_C_REF }}
