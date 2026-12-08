@@ -104,9 +104,9 @@ It compiles: the `windows-compile` CI job runs MSVC over the public header and
 every source (`/TC /W4 /permissive-`), so the `FILETIME` branch that produces
 the `Access-Time` in every signed request is at least a valid translation unit.
 It has never been linked or run: there is no CMake, nmake or `.vcxproj` file
-and no libsecp256k1 for Windows in CI. Whoever ports the build should treat the
-Windows branches as unexecuted code. The code is kept because
-it is the right shape, not because it is known to work.
+and no libsecp256k1 or OpenSSL libcrypto for Windows in CI. Whoever ports the
+build should treat the Windows branches as unexecuted code. The code is kept
+because it is the right shape, not because it is known to work.
 
 ### Security
 
@@ -132,10 +132,12 @@ The version and the soname are both derived from `STARKCORE_VERSION` in
 `include/starkcore.h`, which is also what `starkcore_version()` returns.
 
 Dependencies: `libstarkecdsa` (an `ecdsa-c` checkout beside this one, or an
-install) and `libsecp256k1`. Point at them with `ECDSA_PREFIX` and
-`SECP256K1_PREFIX`. cJSON is vendored under `vendor/` with every symbol
-prefixed, so a host that links its own copy does not collide. The works
-embedded or linked by the artifacts are listed in
+install, version 0.2.0 or later), `libsecp256k1` and OpenSSL `libcrypto` 3.0 or
+later (link with `-lcrypto`). Point at them with `ECDSA_PREFIX`,
+`SECP256K1_PREFIX` and `OPENSSL_PREFIX`; pass the same `OPENSSL_PREFIX` to the
+`ecdsa-c` build and to this one, so both link one libcrypto. cJSON is vendored
+under `vendor/` with every symbol prefixed, so a host that links its own copy
+does not collide. The works embedded or linked by the artifacts are listed in
 [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).
 
 ### Sample

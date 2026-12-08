@@ -13,6 +13,21 @@ Given a version number MAJOR.MINOR.PATCH, increment:
 
 
 ## [Unreleased]
+### Added
+- prime256v1 and secp384r1 private keys, through ecdsa-c 0.2.0. The SDK loads
+  such keys and signs requests with them (SHA-256 on prime256v1, SHA-384 on
+  secp384r1); whether the Stark API accepts a request signed with them is
+  decided by the API.
+### Changed
+- `starkcore_auth_verify` and webhook verification accept a Stark public key on
+  prime256v1 or secp384r1 (SHA-256 / SHA-384), so verification keeps working if
+  the API's key moves to one of those curves.
+- Requires ecdsa-c 0.2.0 and OpenSSL libcrypto 3.0 or later; link with `-lcrypto`.
+- A prime256v1 or secp384r1 key is no longer rejected by
+  `starkcore_check_private_key` or when the user is constructed; if the API
+  does not accept it, the failure appears on the first request instead.
+  core-python's `check_private_key` still demands secp256k1, so the C SDK
+  leads here.
 
 ## [0.1.1] - 2026-09-18
 ### Fixed
