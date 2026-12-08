@@ -460,8 +460,10 @@ STARKCORE_API void STARKCORE_CALL starkcore_stream_free(starkcore_stream *stream
 
 STARKCORE_API int STARKCORE_CALL starkcore_parse_verify(const starkcore_client *client, const char *content, size_t content_len, const char *signature_base64, starkcore_errors **errors);
 /* Fetches and caches Stark's public key, verifies content; on failure re-verifies against
-   the JSON re-serialized with sorted keys in python's default format, tries every cached key
-   (up to 10), then refreshes the list exactly once and repeats both checks (parse.py:17-57). ERROR_SIGNATURE when all fail. */
+   the JSON re-serialized with sorted keys in python's default format, then fetches the list
+   exactly once and repeats both checks against every key in it, up to 10 (parse.py:17-57). Only
+   the newest key is cached, so an older key verifies only while /public-key lists it.
+   ERROR_SIGNATURE when all fail. */
 
 STARKCORE_API int STARKCORE_CALL starkcore_parse_and_verify(const starkcore_client *client, const char *content, size_t content_len, const char *signature_base64, const char *key, starkcore_json **out, starkcore_errors **errors);
 /* Verifies, then parses; when key is non-NULL (the SDKs pass "event") the envelope is
@@ -474,8 +476,10 @@ STARKCORE_API int STARKCORE_CALL starkcore_parse_public_key(const starkcore_clie
    one client are safe; see the threading contract above. */
 
 STARKCORE_API int STARKCORE_CALL starkcore_parse_public_keys(const starkcore_client *client, int refresh, char ***out_pems, size_t *out_count, starkcore_errors **errors);
-/* Every public key PEM of that list, newest first, as a private copy (possibly zero keys).
-   Release with starkcore_parse_public_keys_free. Same cache and lock as starkcore_parse_public_key. */
+/* Without refresh and with a cached key: that newest key alone. Otherwise every key PEM of a
+   fresh GET /public-key?limit=10, newest first (possibly zero), caching the newest. A private
+   copy either way, released with starkcore_parse_public_keys_free; the out parameters are
+   written only on success. Same cache and lock as starkcore_parse_public_key. */
 
 STARKCORE_API void STARKCORE_CALL starkcore_parse_public_keys_free(char **pems, size_t count);
 /* Frees the array and every PEM in it. NULL is fine. */

@@ -914,9 +914,13 @@ static void testParseKeyList(void)
     check("the first key's signature is accepted from the cache, no extra fetch",
           starkcore_parse_verify(client, content, strlen(content), signatureOne, &errors) == STARKCORE_OK
           && fake.calls == 1, NULL);
-    check("starkcore_parse_public_keys returns the whole cached list in order",
-          starkcore_parse_public_keys(client, 0, &pems, &count, &errors) == STARKCORE_OK && count == 2
-          && equalStrings(pems[0], publicOne) && equalStrings(pems[1], publicTwo) && fake.calls == 1, NULL);
+    check("starkcore_parse_public_keys returns only the cached newest key, no fetch",
+          starkcore_parse_public_keys(client, 0, &pems, &count, &errors) == STARKCORE_OK && count == 1
+          && equalStrings(pems[0], publicOne) && fake.calls == 1, NULL);
+    starkcore_parse_public_keys_free(pems, count); pems = NULL;
+    check("with refresh it returns the whole fresh list in order",
+          starkcore_parse_public_keys(client, 1, &pems, &count, &errors) == STARKCORE_OK && count == 2
+          && equalStrings(pems[0], publicOne) && equalStrings(pems[1], publicTwo) && fake.calls == 2, NULL);
     starkcore_parse_public_keys_free(pems, count); pems = NULL;
     starkcore_client_free(client);
 
@@ -934,10 +938,56 @@ static void testParseKeyList(void)
     check("stale cache: the refetch brings the new key and verification passes",
           starkcore_parse_verify(client, content, strlen(content), signatureTwo, &errors) == STARKCORE_OK
           && fake.calls == 2, NULL);
-    check("the cache now holds the new list, no further fetch",
-          starkcore_parse_public_keys(client, 0, &pems, &count, &errors) == STARKCORE_OK && count == 2
-          && equalStrings(pems[1], publicTwo) && fake.calls == 2, NULL);
+    check("the cache holds the newest key, no further fetch",
+          starkcore_parse_public_keys(client, 0, &pems, &count, &errors) == STARKCORE_OK && count == 1
+          && equalStrings(pems[0], publicOne) && fake.calls == 2, NULL);
     starkcore_parse_public_keys_free(pems, count); pems = NULL;
+    starkcore_client_free(client);
+
+    /* an older key the API stops listing is rejected at the next fetch */
+    replies[0] = listReply;
+    replies[1] = staleReply;
+    memset(&fake, 0, sizeof(fake));
+    fake.status = 200;
+    fake.replies = replies;
+    fake.replyCount = 2;
+    starkcore_client_new(STARKCORE_HOST_BANK, "2.35.0", project, &client);
+    starkcore_client_set_transport(client, fakeTransport, &fake);
+    starkcore_parse_verify(client, content, strlen(content), signatureTwo, &errors);
+    check("an older key removed from /public-key is rejected: SIGNATURE after a fresh fetch",
+          starkcore_parse_verify(client, content, strlen(content), signatureTwo, &errors) == STARKCORE_ERROR_SIGNATURE
+          && fake.calls == 2, NULL);
+    starkcore_client_free(client);
+
+    /* an empty reply keeps the cached key */
+    replies[0] = staleReply;
+    replies[1] = emptyReply;
+    memset(&fake, 0, sizeof(fake));
+    fake.status = 200;
+    fake.replies = replies;
+    fake.replyCount = 2;
+    starkcore_client_new(STARKCORE_HOST_BANK, "2.35.0", project, &client);
+    starkcore_client_set_transport(client, fakeTransport, &fake);
+    starkcore_parse_public_keys(client, 0, &pems, &count, &errors);
+    starkcore_parse_public_keys_free(pems, count); pems = NULL;
+    starkcore_parse_verify(client, content, strlen(content), signatureTwo, &errors);
+    check("an empty reply keeps the cached newest key",
+          starkcore_parse_public_keys(client, 0, &pems, &count, &errors) == STARKCORE_OK && count == 1
+          && equalStrings(pems[0], publicOne) && fake.calls == 2, NULL);
+    starkcore_parse_public_keys_free(pems, count); pems = NULL;
+    starkcore_client_free(client);
+
+    /* a failed fetch leaves the out parameters as they were */
+    memset(&fake, 0, sizeof(fake));
+    fake.status = 500;
+    fake.reply = emptyReply;
+    starkcore_client_new(STARKCORE_HOST_BANK, "2.35.0", project, &client);
+    starkcore_client_set_transport(client, fakeTransport, &fake);
+    count = 7;
+    check("a failed fetch writes neither out parameter",
+          starkcore_parse_public_keys(client, 0, &pems, &count, &errors) != STARKCORE_OK && pems == NULL && count == 7, NULL);
+    starkcore_errors_free(errors); errors = NULL;
+    count = 0;
     starkcore_client_free(client);
 
     /* no key matches: exactly one refetch, then SIGNATURE */

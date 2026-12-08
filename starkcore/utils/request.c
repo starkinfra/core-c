@@ -144,7 +144,7 @@ void starkcore_client_free(starkcore_client *client)
     free(client->apiVersion);
     free(client->prefix);
     if (client->cache != NULL) {
-        starkcoreFreePems(client->cache->publicKeyPems, client->cache->publicKeyCount);
+        free(client->cache->publicKeyPem);
     }
     free(client->cache);
     free(client);

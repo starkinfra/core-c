@@ -3,9 +3,9 @@
  *
  *   verify(content, signature):
  *     signature = Signature.fromBase64(signature)  -> InvalidSignatureError on failure
- *     keys = cached or GET /public-key?limit=10 -> every json["publicKeys"][i]["content"]
+ *     keys = [cached newest key] or GET /public-key?limit=10 -> every json["publicKeys"][i]["content"]
  *     if valid(content, any key): return
- *     keys = fetched again, cache refreshed
+ *     keys = fetched again, newest key cached
  *     if valid(content, any key): return
  *     raise InvalidSignatureError
  *
@@ -27,26 +27,6 @@ void starkcoreFreePems(char **pems, size_t count)
         free(pems[index]);
     }
     free(pems);
-}
-
-/* Deep copy, so no borrowed pointer into the cache ever leaves the lock. */
-static int copyPems(char *const *pems, size_t count, char ***out)
-{
-    char **copy = (char **)calloc(count == 0 ? 1 : count, sizeof(*copy));
-    size_t index;
-
-    if (copy == NULL) {
-        return STARKCORE_ERROR_MEMORY;
-    }
-    for (index = 0; index < count; index++) {
-        copy[index] = starkcoreStrdup(pems[index]);
-        if (copy[index] == NULL) {
-            starkcoreFreePems(copy, count);
-            return STARKCORE_ERROR_MEMORY;
-        }
-    }
-    *out = copy;
-    return STARKCORE_OK;
 }
 
 static int fetchPublicKeys(const starkcore_client *client, char ***out, size_t *outCount, starkcore_errors **errors)
@@ -99,37 +79,57 @@ static int fetchPublicKeys(const starkcore_client *client, char ***out, size_t *
     return STARKCORE_OK;
 }
 
-/* Copy the cached list out under the lock. No borrowed pointer escapes it, so a
-   concurrent refresh can free the slots the moment we release. */
-static int copyCached(const starkcore_client *client, int *present, char ***out, size_t *outCount)
+/* Copy the cached PEM out under the lock. No borrowed pointer escapes it, so a
+   concurrent refresh can free the slot the moment we release. */
+static char *copyCached(const starkcore_client *client, int *present)
 {
-    int status = STARKCORE_OK;
-
+    char *copy = NULL;
     starkcoreLockAcquire(&client->cache->lock);
-    *present = client->cache->hasPublicKeys;
+    *present = client->cache->publicKeyPem != NULL;
     if (*present) {
-        status = copyPems(client->cache->publicKeyPems, client->cache->publicKeyCount, out);
-        *outCount = client->cache->publicKeyCount;
+        copy = starkcoreStrdup(client->cache->publicKeyPem);
     }
     starkcoreLockRelease(&client->cache->lock);
-    return status;
+    return copy;
 }
 
-/* Install a freshly fetched list and hand back a private copy, both under the
-   lock: the free of the previous list is what raced with copyCached. The cache
-   takes ownership of pems. */
-static int replaceCached(const starkcore_client *client, char **pems, size_t count, char ***out)
+/* The cached key as a one-element list the caller owns. */
+static int cachedList(const starkcore_client *client, int *present, char ***out)
 {
-    int status;
+    char *cached = copyCached(client, present);
+    char **pems;
 
+    if (!*present) {
+        return STARKCORE_OK;
+    }
+    if (cached == NULL) {
+        return STARKCORE_ERROR_MEMORY;
+    }
+    pems = (char **)calloc(1, sizeof(*pems));
+    if (pems == NULL) {
+        free(cached);
+        return STARKCORE_ERROR_MEMORY;
+    }
+    pems[0] = cached;
+    *out = pems;
+    return STARKCORE_OK;
+}
+
+/* Only the newest key is cached: an older key is trusted only while a fresh
+   /public-key still lists it. Installed under the lock, since the free of the
+   previous value is what raced with copyCached. */
+static int cacheNewest(const starkcore_client *client, const char *pem)
+{
+    char *copy = starkcoreStrdup(pem);
+
+    if (copy == NULL) {
+        return STARKCORE_ERROR_MEMORY;
+    }
     starkcoreLockAcquire(&client->cache->lock);
-    starkcoreFreePems(client->cache->publicKeyPems, client->cache->publicKeyCount);
-    client->cache->publicKeyPems = pems;
-    client->cache->publicKeyCount = count;
-    client->cache->hasPublicKeys = 1;
-    status = copyPems(pems, count, out);
+    free(client->cache->publicKeyPem);
+    client->cache->publicKeyPem = copy;
     starkcoreLockRelease(&client->cache->lock);
-    return status;
+    return STARKCORE_OK;
 }
 
 int starkcore_parse_public_keys(const starkcore_client *client, int refresh, char ***out_pems, size_t *out_count,
@@ -146,19 +146,27 @@ int starkcore_parse_public_keys(const starkcore_client *client, int refresh, cha
     if (errors != NULL) {
         *errors = NULL;
     }
-    if (!refresh) {
-        status = copyCached(client, &present, out_pems, out_count);
-        if (present) {
-            return status;
-        }
+    status = refresh ? STARKCORE_OK : cachedList(client, &present, &pems);
+    if (present && status != STARKCORE_OK) {
+        return status;
+    }
+    if (present) {
+        *out_pems = pems;
+        *out_count = 1;
+        return STARKCORE_OK;
     }
     status = fetchPublicKeys(client, &pems, &count, errors);
     if (status != STARKCORE_OK) {
         return status;
     }
-    status = replaceCached(client, pems, count, out_pems);
+    status = count == 0 ? STARKCORE_OK : cacheNewest(client, pems[0]);
+    if (status != STARKCORE_OK) {
+        starkcoreFreePems(pems, count);
+        return status;
+    }
+    *out_pems = pems;
     *out_count = count;
-    return status;
+    return STARKCORE_OK;
 }
 
 void starkcore_parse_public_keys_free(char **pems, size_t count)
@@ -175,6 +183,7 @@ int starkcore_parse_public_key(const starkcore_client *client, int refresh, char
     if (client == NULL || out_pem == NULL) {
         return STARKCORE_ERROR_ARGUMENT;
     }
+    *out_pem = NULL;
     status = starkcore_parse_public_keys(client, refresh, &pems, &count, errors);
     if (status != STARKCORE_OK) {
         return status;
@@ -189,34 +198,35 @@ int starkcore_parse_public_key(const starkcore_client *client, int refresh, char
     return STARKCORE_OK;
 }
 
-/* _is_signature_valid */
-static int isValid(const char *pem, const char *content, size_t contentLength, const char *signature)
+static int anyVerifies(char *const *pems, size_t count, const char *text, size_t textLength, const char *signature)
+{
+    size_t index;
+
+    for (index = 0; index < count; index++) {
+        if (starkcore_auth_verify(pems[index], text, textLength, signature) == STARKCORE_OK) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* _is_signature_valid for every key: the content as received, else
+   dumps(loads(content), sort_keys=True), normalized once for all keys. */
+static int anyValid(char *const *pems, size_t count, const char *content, size_t contentLength, const char *signature)
 {
     char *normalized = NULL;
     size_t normalizedLength = 0;
-    int status;
+    int valid;
 
-    if (starkcore_auth_verify(pem, content, contentLength, signature) == STARKCORE_OK) {
+    if (anyVerifies(pems, count, content, contentLength, signature)) {
         return 1;
     }
     if (starkcoreJsonPythonDumpsSorted(content, contentLength, &normalized, &normalizedLength) != STARKCORE_OK) {
         return 0;
     }
-    status = starkcore_auth_verify(pem, normalized, normalizedLength, signature);
+    valid = anyVerifies(pems, count, normalized, normalizedLength, signature);
     free(normalized);
-    return status == STARKCORE_OK;
-}
-
-static int anyValid(char *const *pems, size_t count, const char *content, size_t contentLength, const char *signature)
-{
-    size_t index;
-
-    for (index = 0; index < count; index++) {
-        if (isValid(pems[index], content, contentLength, signature)) {
-            return 1;
-        }
-    }
-    return 0;
+    return valid;
 }
 
 int starkcore_parse_verify(const starkcore_client *client, const char *content, size_t content_len,

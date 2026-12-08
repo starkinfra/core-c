@@ -53,9 +53,7 @@ struct starkcore_user {
    held across both the read-copy and the free-replace, so a webhook that
    forces a key refresh cannot free the PEM another thread is copying. */
 typedef struct {
-    char **publicKeyPems;
-    size_t publicKeyCount;
-    int hasPublicKeys;
+    char *publicKeyPem;
     StarkcoreLock lock;
 } StarkcoreCache;
 
