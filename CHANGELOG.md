@@ -13,6 +13,8 @@ Given a version number MAJOR.MINOR.PATCH, increment:
 
 
 ## [Unreleased]
+### Changed
+- signature verification tries every Stark public key returned by the API (up to 10), refetching the list once when none matches.
 
 ## [0.1.1] - 2026-09-18
 ### Fixed

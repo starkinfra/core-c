@@ -19,7 +19,9 @@ void starkcore_client_cache_clear(starkcore_client *client)
     }
     /* Same lock as the parse path: clearing is one more free-replace. */
     starkcoreLockAcquire(&client->cache->lock);
-    free(client->cache->publicKeyPem);
-    client->cache->publicKeyPem = NULL;
+    starkcoreFreePems(client->cache->publicKeyPems, client->cache->publicKeyCount);
+    client->cache->publicKeyPems = NULL;
+    client->cache->publicKeyCount = 0;
+    client->cache->hasPublicKeys = 0;
     starkcoreLockRelease(&client->cache->lock);
 }
