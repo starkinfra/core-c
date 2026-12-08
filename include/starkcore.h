@@ -184,7 +184,9 @@ STARKCORE_API const char * STARKCORE_CALL starkcore_host_name(int host);
 /* STARKCORE_HOST_* to "bank"/"infra"/"sign", the bare token the User-Agent carries. */
 
 STARKCORE_API int STARKCORE_CALL starkcore_check_private_key(const char *pem);
-/* OK when pem parses as a secp256k1 EC private key; mirrors checks.check_private_key. */
+/* OK when pem parses as a secp256k1, prime256v1 or secp384r1 EC private key. This
+   deliberately differs from core-python's check_private_key, which still demands
+   secp256k1. */
 
 /* ---------------------------------------------------------------- user */
 

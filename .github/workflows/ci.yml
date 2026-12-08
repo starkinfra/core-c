@@ -22,7 +22,7 @@ permissions:
 # falls back to the automatic token once it is public. A fork PR has neither.
 # starkinfra requires SHA-pinned actions: keep the sha, bump via the comment.
 env:
-  ECDSA_C_REF: v0.1.1
+  ECDSA_C_REF: v0.2.0
   # The regenerate-and-diff job compares bytes, and the fixture stamps the
   # interpreter that produced it, so the patch version is pinned too.
   GENERATOR_PYTHON: "3.12.14"
@@ -50,18 +50,18 @@ jobs:
           ref: ${{ env.ECDSA_C_REF }}
           path: starkbank/ecdsa-c
 
-      - name: Install libsecp256k1, libcurl and a comma-decimal locale
+      - name: Install libsecp256k1, OpenSSL, libcurl and a comma-decimal locale
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
             sudo apt-get update
-            sudo apt-get install -y libsecp256k1-dev libcurl4-openssl-dev valgrind locales
+            sudo apt-get install -y libsecp256k1-dev libssl-dev libcurl4-openssl-dev valgrind locales
             # the locale regression group needs a real comma-decimal locale, or
             # it prints a note and skips - which is how H3 and H4 stayed green
             sudo sh -c 'echo "pt_BR.UTF-8 UTF-8" >> /etc/locale.gen'
             sudo locale-gen
             locale -a | grep -i pt_BR
           else
-            brew install secp256k1
+            brew install secp256k1 openssl@3
           fi
 
       - name: Build ecdsa-c
@@ -118,10 +118,10 @@ jobs:
           ref: ${{ env.ECDSA_C_REF }}
           path: starkbank/ecdsa-c
 
-      - name: Install libsecp256k1 and clang
+      - name: Install libsecp256k1, OpenSSL and clang
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsecp256k1-dev clang
+          sudo apt-get install -y libsecp256k1-dev libssl-dev clang
 
       - name: Build ecdsa-c
         run: make -C starkbank/ecdsa-c
@@ -147,10 +147,10 @@ jobs:
           ref: ${{ env.ECDSA_C_REF }}
           path: starkbank/ecdsa-c
 
-      - name: Install libsecp256k1 and clang
+      - name: Install libsecp256k1, OpenSSL and clang
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsecp256k1-dev clang
+          sudo apt-get install -y libsecp256k1-dev libssl-dev clang
 
       - name: Build ecdsa-c
         run: make -C starkbank/ecdsa-c
@@ -185,7 +185,7 @@ jobs:
   # Compile-only gate for the Windows branches (FILETIME clock, CRITICAL_SECTION
   # lock, __declspec exports). MSVC is located with vswhere because the
   # organization allows only GitHub-owned actions; linking and the suite still
-  # need a libsecp256k1 for Windows and stay unsupported.
+  # need a libsecp256k1 and an OpenSSL libcrypto for Windows and stay unsupported.
   windows-compile:
     runs-on: windows-latest
     steps:

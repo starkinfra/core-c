@@ -183,7 +183,7 @@ static int STARKCORE_CALL fakeTransport(void *context, int method, const char *u
 /* The reply the fake API gives for GET /public-key?limit=1: our fixture public
    key presented as Stark's. Several groups verify inbound signatures, so the
    envelope is built once. */
-static void buildKeyReply(char *out, size_t capacity)
+static void buildKeyReplyFor(const char *pem, char *out, size_t capacity)
 {
     starkcore_json *reply = NULL;
     starkcore_json *keys = NULL;
@@ -193,13 +193,18 @@ static void buildKeyReply(char *out, size_t capacity)
     starkcore_json_new_object(&reply);
     starkcore_json_new_array(&keys);
     starkcore_json_new_object(&key);
-    starkcore_json_set_string(key, "content", publicPem);
+    starkcore_json_set_string(key, "content", pem);
     starkcore_json_append(keys, key);
     starkcore_json_set_json(reply, "publicKeys", keys);
     starkcore_json_print(reply, &text, &length);
     snprintf(out, capacity, "%s", text);
     starkcore_free(text);
     starkcore_json_free(reply);
+}
+
+static void buildKeyReply(char *out, size_t capacity)
+{
+    buildKeyReplyFor(publicPem, out, capacity);
 }
 
 /* Signs text with the fixture private key: the Access-Signature a genuine Stark
@@ -1779,6 +1784,171 @@ static void testDates(void)
     check("masked values are detected", starkcore_datetime_is_masked("2020-**-**") && !starkcore_datetime_is_masked("2020-04-01"), NULL);
 }
 
+/* One request signed with a prime256v1 or secp384r1 key: the user builds, the
+   Access-Signature verifies against the matching public key (starkecdsa_verify
+   through starkcore_auth_verify, which picks the hash from the key's curve), and
+   a tampered message does not. */
+static void checkSignedWithCurve(const char *label, const char *privateName, const char *publicName)
+{
+    char name[128];
+    char *privateKey = readFile(privateName, NULL);
+    char *publicKey = readFile(publicName, NULL);
+    starkcore_user *user = NULL;
+    starkcore_headers *headers = NULL;
+    const char *signature = NULL;
+    const char *accessTime = "1700000000000";
+    const char *body = "{\"transfers\": []}";
+    char *message = NULL;
+    size_t messageLength = 0;
+    int built;
+
+    snprintf(name, sizeof(name), "%s: check_private_key accepts the key", label);
+    check(name, privateKey != NULL && starkcore_check_private_key(privateKey) == STARKCORE_OK, NULL);
+    built = privateKey != NULL && starkcore_project_new("5656565656565656", STARKCORE_ENVIRONMENT_SANDBOX, privateKey, &user) == STARKCORE_OK;
+    snprintf(name, sizeof(name), "%s: project_new succeeds", label);
+    check(name, built, NULL);
+    if (built && publicKey != NULL
+        && starkcore_auth_headers_at(user, accessTime, body, strlen(body), &headers) == STARKCORE_OK
+        && starkcore_auth_message(user, accessTime, body, strlen(body), &message, &messageLength) == STARKCORE_OK) {
+        signature = starkcore_headers_get(headers, "Access-Signature");
+    }
+    snprintf(name, sizeof(name), "%s: the request signature verifies against the public key", label);
+    check(name, signature != NULL && starkcore_auth_verify(publicKey, message, messageLength, signature) == STARKCORE_OK, NULL);
+    snprintf(name, sizeof(name), "%s: a tampered message does not verify", label);
+    check(name, signature != NULL && starkcore_auth_verify(publicKey, "tampered", 8, signature) == STARKCORE_ERROR_SIGNATURE, NULL);
+    starkcore_free(message);
+    starkcore_headers_free(headers);
+    starkcore_user_free(user);
+    free(privateKey);
+    free(publicKey);
+}
+
+/* Standard base64 of raw bytes: the fixtures hold DER, the verifier takes base64. */
+static char *encodeBase64(const unsigned char *bytes, size_t length)
+{
+    static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    char *out = (char *)malloc((length + 2) / 3 * 4 + 1);
+    size_t at = 0;
+    size_t index;
+
+    if (out == NULL) {
+        return NULL;
+    }
+    for (index = 0; index < length; index += 3) {
+        unsigned long chunk = (unsigned long)bytes[index] << 16;
+        if (index + 1 < length) {
+            chunk |= (unsigned long)bytes[index + 1] << 8;
+        }
+        if (index + 2 < length) {
+            chunk |= bytes[index + 2];
+        }
+        out[at++] = alphabet[(chunk >> 18) & 63];
+        out[at++] = alphabet[(chunk >> 12) & 63];
+        out[at++] = index + 1 < length ? alphabet[(chunk >> 6) & 63] : '=';
+        out[at++] = index + 2 < length ? alphabet[chunk & 63] : '=';
+    }
+    out[at] = '\0';
+    return out;
+}
+
+/* An OpenSSL-made signature (SHA-384 on P-384, SHA-256 on P-256) over message.txt:
+   it verifies only if core-c hashes the way the key's curve says. */
+static void checkOpenSslSignature(const char *label, const char *publicName, const char *derName)
+{
+    char name[128];
+    size_t messageLength = 0;
+    size_t derLength = 0;
+    char *message = readFile("message.txt", &messageLength);
+    char *publicKey = readFile(publicName, NULL);
+    char *der = readFile(derName, &derLength);
+    char *base64 = der == NULL ? NULL : encodeBase64((const unsigned char *)der, derLength);
+
+    snprintf(name, sizeof(name), "%s: an OpenSSL signature verifies with the curve's default hash", label);
+    check(name, message != NULL && publicKey != NULL && base64 != NULL
+          && starkcore_auth_verify(publicKey, message, messageLength, base64) == STARKCORE_OK, NULL);
+    snprintf(name, sizeof(name), "%s: the same signature fails over a changed message", label);
+    check(name, message != NULL && publicKey != NULL && base64 != NULL
+          && starkcore_auth_verify(publicKey, "tampered", 8, base64) == STARKCORE_ERROR_SIGNATURE, NULL);
+    free(message);
+    free(publicKey);
+    free(der);
+    free(base64);
+}
+
+/* Verification across curves: a Stark public key on another curve is accepted
+   (intended, for an API key rotation) and a mismatched pair is a plain SIGNATURE. */
+static void testCrossCurveVerify(void)
+{
+    const starkcore_json *auth = goldenAt("auth", NULL);
+    const char *content = starkcore_json_string(starkcore_json_get(auth, "message"));
+    const char *k1Signature = starkcore_json_string(starkcore_json_get(auth, "signature"));
+    char *p384Private = readFile("p384PrivateKey.pem", NULL);
+    char *p384Public = readFile("p384PublicKey.pem", NULL);
+    const char *text = "{\"event\": {\"id\": \"42\"}}";
+    const char *changed = "{\"event\": {\"id\": \"43\"}}";
+    starkcore_user *signer = NULL;
+    starkcore_user *project = NULL;
+    starkcore_client *client = NULL;
+    starkcore_errors *errors = NULL;
+    FakeTransport fake;
+    char keyReply[1024];
+    char *p384Signature = NULL;
+
+    if (p384Private == NULL || p384Public == NULL) {
+        check("p384 fixtures are readable", 0, NULL);
+        free(p384Private);
+        free(p384Public);
+        return;
+    }
+    starkcore_project_new("1", STARKCORE_ENVIRONMENT_SANDBOX, p384Private, &signer);
+    starkcore_auth_sign(signer, text, strlen(text), &p384Signature);
+
+    check("cross-curve (a): a secp256k1 signature against a P-384 public key is a SIGNATURE error",
+          starkcore_auth_verify(p384Public, content, strlen(content), k1Signature) == STARKCORE_ERROR_SIGNATURE, NULL);
+    check("cross-curve (b): a P-384 signature against a secp256k1 public key is a SIGNATURE error",
+          p384Signature != NULL && starkcore_auth_verify(publicPem, text, strlen(text), p384Signature) == STARKCORE_ERROR_SIGNATURE, NULL);
+
+    buildKeyReplyFor(p384Public, keyReply, sizeof(keyReply));
+    memset(&fake, 0, sizeof(fake));
+    fake.status = 200;
+    fake.reply = keyReply;
+    starkcore_project_new("5656565656565656", STARKCORE_ENVIRONMENT_SANDBOX, privatePem, &project);
+    starkcore_client_new(STARKCORE_HOST_BANK, "2.35.0", project, &client);
+    starkcore_client_set_transport(client, fakeTransport, &fake);
+    check("cross-curve (c): parse_verify accepts a Stark public key on P-384 from /public-key",
+          p384Signature != NULL && starkcore_parse_verify(client, text, strlen(text), p384Signature, &errors) == STARKCORE_OK, NULL);
+    check("cross-curve (c): the same content with one byte changed fails",
+          p384Signature != NULL && starkcore_parse_verify(client, changed, strlen(changed), p384Signature, &errors) == STARKCORE_ERROR_SIGNATURE, NULL);
+
+    starkcore_client_free(client);
+    starkcore_user_free(project);
+    starkcore_user_free(signer);
+    starkcore_free(p384Signature);
+    free(p384Private);
+    free(p384Public);
+}
+
+static void testCurves(void)
+{
+    char *unsupported = readFile("secp521r1PrivateKey.pem", NULL);
+    starkcore_user *user = NULL;
+
+    startGroup("prime256v1 and secp384r1 keys, through ecdsa-c 0.2.0");
+    checkSignedWithCurve("prime256v1", "p256PrivateKey.pem", "p256PublicKey.pem");
+    checkSignedWithCurve("secp384r1", "p384PrivateKey.pem", "p384PublicKey.pem");
+    checkOpenSslSignature("secp384r1", "p384PublicKey.pem", "p384SignatureDer.txt");
+    checkOpenSslSignature("prime256v1", "p256PublicKey.pem", "p256SignatureDer.txt");
+    testCrossCurveVerify();
+    check("secp521r1 is rejected by check_private_key",
+          unsupported != NULL && starkcore_check_private_key(unsupported) == STARKCORE_ERROR_PRIVATE_KEY, NULL);
+    check("secp521r1 is rejected at construction",
+          unsupported != NULL && starkcore_project_new("1", STARKCORE_ENVIRONMENT_SANDBOX, unsupported, &user) == STARKCORE_ERROR_PRIVATE_KEY
+          && user == NULL, NULL);
+    check("the private key error names the three curves",
+          strstr(starkcore_strerror(STARKCORE_ERROR_PRIVATE_KEY), "secp256k1, prime256v1 or secp384r1") != NULL, NULL);
+    free(unsupported);
+}
+
 int main(void)
 {
     char *goldenText;
@@ -1807,6 +1977,7 @@ int main(void)
     testCast();
     testUsers();
     testAuth();
+    testCurves();
     testRequestBuild();
     testResponseCheck();
     testRest();

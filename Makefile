@@ -10,7 +10,8 @@
 #   make install      headers, libraries and starkcore.pc under PREFIX
 #
 # libstarkcore has no HTTP and no TLS. ECDSA_PREFIX points at an ecdsa-c
-# checkout or install; SECP256K1_PREFIX at libsecp256k1. Defaults cover the
+# checkout or install; SECP256K1_PREFIX at libsecp256k1; OPENSSL_PREFIX at an
+# OpenSSL 3.0 or later install (libcrypto). Defaults cover the
 # sibling checkout, Homebrew on either architecture, and /usr/local.
 
 CC ?= cc
@@ -37,6 +38,10 @@ SECP256K1_PREFIX ?= $(shell \
 	for p in /opt/homebrew/opt/secp256k1 /usr/local/opt/secp256k1 /usr/local /usr; do \
 		if [ -f "$$p/include/secp256k1.h" ]; then echo $$p; break; fi; \
 	done)
+OPENSSL_PREFIX ?= $(shell \
+	for p in /opt/homebrew/opt/openssl@3 /usr/local/opt/openssl@3 /opt/homebrew/opt/openssl /usr/local/opt/openssl /usr/local /usr; do \
+		if [ -f "$$p/include/openssl/evp.h" ]; then echo $$p; break; fi; \
+	done)
 
 ECDSA_LIB ?= $(firstword $(wildcard $(ECDSA_PREFIX)/libstarkecdsa.a $(ECDSA_PREFIX)/lib/libstarkecdsa.a))
 
@@ -54,8 +59,8 @@ REQUIRED_CFLAGS = -std=c99 -pedantic -Wall -Wextra -Wshadow -Wconversion -Wstric
           -fvisibility=hidden -fPIC -MMD -MP
 ALL_CFLAGS = $(REQUIRED_CFLAGS) $(CFLAGS)
 CPPFLAGS += -Iinclude -Istarkcore -Ivendor -I$(ECDSA_PREFIX)/include -I$(SECP256K1_PREFIX)/include
-LDFLAGS += -L$(SECP256K1_PREFIX)/lib
-LDLIBS += $(ECDSA_LIB) -lsecp256k1
+LDFLAGS += -L$(SECP256K1_PREFIX)/lib -L$(OPENSSL_PREFIX)/lib
+LDLIBS += $(ECDSA_LIB) -lsecp256k1 -lcrypto
 
 SOURCES = \
 	starkcore/environment.c \
