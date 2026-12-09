@@ -158,7 +158,7 @@ static int fail(const char *what, int status)
 
 int main(void)
 {
-    const char *pem = "-----BEGIN EC PRIVATE KEY-----\n...\n-----END EC PRIVATE KEY-----\n";
+    const char *pem = "<the contents of your private key PEM file>";
     starkcore_user *project = NULL;
     starkcore_client *client = NULL;
     starkcore_request *request = NULL;
