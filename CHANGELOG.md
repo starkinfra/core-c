@@ -13,6 +13,8 @@ Given a version number MAJOR.MINOR.PATCH, increment:
 
 
 ## [Unreleased]
+
+## [0.2.0] - 2026-12-09
 ### Added
 - prime256v1 and secp384r1 private keys, through ecdsa-c 0.2.0. The SDK loads
   such keys and signs requests with them (SHA-256 on prime256v1, SHA-384 on
