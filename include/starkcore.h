@@ -101,7 +101,7 @@ extern "C" {
 /* Release of the library itself, so a host can #if on it at compile time and
    not only read starkcore_version() at run time. The Makefile parses this line
    for the archive version and the ELF soname, so it is the single source. */
-#define STARKCORE_VERSION "0.1.1"
+#define STARKCORE_VERSION "0.2.0"
 
 /* ----------------------------------------------------------- enumerations */
 
