@@ -121,6 +121,7 @@ struct starkcore_stream {
 
 /* buffer.c-style helpers, kept in utils/number.c and utils/headers.c */
 char *starkcoreStrdup(const char *string);
+void starkcoreFreePems(char **pems, size_t count);
 char *starkcoreStrndup(const char *string, size_t length);
 int starkcoreAppend(char **buffer, size_t *length, size_t *capacity, const char *bytes, size_t count);
 int starkcoreAppendString(char **buffer, size_t *length, size_t *capacity, const char *string);
