@@ -13,6 +13,10 @@
 #endif
 #include "starkcore.h"
 #include "starkecdsa.h"
+/* the P-256 and P-384 keys this library accepts need ecdsa-c 0.2.0 or later */
+#ifndef STARKECDSA_CURVE_SECP384R1
+#error "core-c needs ecdsa-c 0.2.0 or later"
+#endif
 #include "cjson_prefix.h"
 #include "cJSON.h"
 

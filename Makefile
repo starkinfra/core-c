@@ -35,11 +35,12 @@ ECDSA_PREFIX ?= $(shell \
 		if [ -f "$$p/include/starkecdsa.h" ]; then echo $$p; break; fi; \
 	done)
 SECP256K1_PREFIX ?= $(shell \
-	for p in /opt/homebrew/opt/secp256k1 /usr/local/opt/secp256k1 /usr/local /usr; do \
+	for p in /opt/homebrew/opt/secp256k1 /usr/local/opt/secp256k1 /ucrt64 /usr/local /usr; do \
 		if [ -f "$$p/include/secp256k1.h" ]; then echo $$p; break; fi; \
 	done)
 OPENSSL_PREFIX ?= $(shell \
-	for p in /opt/homebrew/opt/openssl@3 /usr/local/opt/openssl@3 /opt/homebrew/opt/openssl /usr/local/opt/openssl /usr/local /usr; do \
+	for p in /opt/homebrew/opt/openssl@3 /usr/local/opt/openssl@3 /opt/homebrew/opt/openssl /usr/local/opt/openssl \
+		/ucrt64 /usr/local /usr; do \
 		if [ -f "$$p/include/openssl/evp.h" ]; then echo $$p; break; fi; \
 	done)
 
