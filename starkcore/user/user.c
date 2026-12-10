@@ -87,7 +87,8 @@ static int newUser(int type, const char *id, int environment, const char *pem,
             starkcore_user_free(user);
             return STARKCORE_ERROR_ARGUMENT;
         }
-        /* checks.check_private_key: the pem must parse as a secp256k1 key */
+        /* the pem must parse as a secp256k1, prime256v1 or secp384r1 key; unlike
+           core-python's checks.check_private_key, which still demands secp256k1 */
         if (starkecdsa_private_key_from_pem(pem, &user->key) != STARKECDSA_OK) {
             starkcore_user_free(user);
             return STARKCORE_ERROR_PRIVATE_KEY;

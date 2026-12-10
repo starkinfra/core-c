@@ -101,7 +101,7 @@ extern "C" {
 /* Release of the library itself, so a host can #if on it at compile time and
    not only read starkcore_version() at run time. The Makefile parses this line
    for the archive version and the ELF soname, so it is the single source. */
-#define STARKCORE_VERSION "0.1.1"
+#define STARKCORE_VERSION "0.2.0"
 
 /* ----------------------------------------------------------- enumerations */
 
@@ -184,7 +184,9 @@ STARKCORE_API const char * STARKCORE_CALL starkcore_host_name(int host);
 /* STARKCORE_HOST_* to "bank"/"infra"/"sign", the bare token the User-Agent carries. */
 
 STARKCORE_API int STARKCORE_CALL starkcore_check_private_key(const char *pem);
-/* OK when pem parses as a secp256k1 EC private key; mirrors checks.check_private_key. */
+/* OK when pem parses as a secp256k1, prime256v1 or secp384r1 EC private key. This
+   deliberately differs from core-python's check_private_key, which still demands
+   secp256k1. */
 
 /* ---------------------------------------------------------------- user */
 

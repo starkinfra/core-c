@@ -97,7 +97,7 @@
   "body": "{\"amount\": 100, \"name\": \"Jon\"}",
   "empty_body_message": "project/5656565656565656:1700000000.123456:",
   "message": "project/5656565656565656:1700000000.123456:{\"amount\": 100, \"name\": \"Jon\"}",
-  "signature": "MEQCIBymD2BokJD+2i8aaGdhI/hBactNbKOyIUUn1il4Z2wSAiB8PnE6G8cA0I3xXZL27uoZFUK9+GqDhqgNR7g83X0zzw=="
+  "signature": "MEQCIDD73EkJwBZTGM/RIBlhek3Co+PxacTqy3KYeRsQVYP6AiAFIlq90GT5zg8kyI9Jwc7iSxPqN8guSI02HqyFmBfpPQ=="
  },
  "case": {
   "camel_to_kebab": {
