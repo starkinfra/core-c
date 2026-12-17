@@ -461,9 +461,11 @@ STARKCORE_API void STARKCORE_CALL starkcore_stream_free(starkcore_stream *stream
 /* Inbound direction: webhook and event signature verification (parse.py). */
 
 STARKCORE_API int STARKCORE_CALL starkcore_parse_verify(const starkcore_client *client, const char *content, size_t content_len, const char *signature_base64, starkcore_errors **errors);
-/* Fetches and caches Stark's public key, verifies content; on failure re-verifies against
-   the JSON re-serialized with sorted keys in python's default format, then refreshes the
-   key exactly once and repeats both checks (parse.py:17-57). ERROR_SIGNATURE when all fail. */
+/* Verifies content against the cached Stark public key; on failure fetches GET /public-key?limit=10
+   and accepts a signature from ANY listed key, so a webhook signed with the old key still verifies
+   during a rotation. Each key is tried as received, then against the JSON re-serialized with sorted
+   keys in python's default format. The first usable listed key is cached; a list with none drops
+   the cache. ERROR_SIGNATURE when all fail; ERROR_MISSING_KEY when the answer has no publicKeys list. */
 
 STARKCORE_API int STARKCORE_CALL starkcore_parse_and_verify(const starkcore_client *client, const char *content, size_t content_len, const char *signature_base64, const char *key, starkcore_json **out, starkcore_errors **errors);
 /* Verifies, then parses; when key is non-NULL (the SDKs pass "event") the envelope is
