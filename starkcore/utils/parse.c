@@ -3,10 +3,10 @@
  *
  *   verify(content, signature):
  *     signature = Signature.fromBase64(signature)  -> InvalidSignatureError on failure
- *     key = cached or GET /public-key?limit=1 -> json["publicKeys"][0]["content"]
- *     if valid(content, key): return
- *     key = fetched again, cache refreshed
- *     if valid(content, key): return
+ *     cached key valid(content)?  -> return
+ *     GET /public-key?limit=10: valid(content) against ANY listed key -> return
+ *     the first usable (newest) listed key becomes the cache; none usable drops it
+ *     a response without a publicKeys list is an error, not InvalidSignatureError
  *     raise InvalidSignatureError
  *
  *   valid(content): verify as received; else verify dumps(loads(content), sort_keys=True)
@@ -57,6 +57,15 @@ static char *copyCached(const starkcore_client *client, int *present)
     }
     starkcoreLockRelease(&client->cache->lock);
     return copy;
+}
+
+/* A key the list no longer carries must stop being trusted. */
+static void clearCached(const starkcore_client *client)
+{
+    starkcoreLockAcquire(&client->cache->lock);
+    free(client->cache->publicKeyPem);
+    client->cache->publicKeyPem = NULL;
+    starkcoreLockRelease(&client->cache->lock);
 }
 
 /* Install a freshly fetched PEM and hand back a private copy, both under the
@@ -116,11 +125,72 @@ static int isValid(const char *pem, const char *content, size_t contentLength, c
     return status == STARKCORE_OK;
 }
 
+/* The listed keys are external: one that does not parse is skipped, not fatal. */
+static int isUsable(const char *pem)
+{
+    starkecdsa_public_key *key = NULL;
+
+    if (starkecdsa_public_key_from_pem(pem, &key) != STARKECDSA_OK) {
+        return 0;
+    }
+    starkecdsa_public_key_free(key);
+    return 1;
+}
+
+static int fetchPublicKeys(const starkcore_client *client, starkcore_json **out, starkcore_errors **errors)
+{
+    starkcore_json *query = NULL;
+    int status;
+
+    status = starkcore_json_new_object(&query);
+    if (status == STARKCORE_OK) { status = starkcore_json_set_number(query, "limit", 10); }
+    if (status == STARKCORE_OK) { status = starkcoreFetchJson(client, STARKCORE_METHOD_GET, "/public-key", NULL, query, out, errors); }
+    starkcore_json_free(query);
+    return status;
+}
+
+/* Caches the first usable (newest) key and stops at the first one that verifies. */
+static int verifyAgainstListed(const starkcore_client *client, const cJSON *keys, const char *content, size_t contentLength,
+                               const char *signature, int *matched)
+{
+    const cJSON *listed;
+    int isFirstUsable = 1;
+
+    *matched = 0;
+    cJSON_ArrayForEach(listed, keys) {
+        const cJSON *pem = cJSON_IsObject(listed) ? cJSON_GetObjectItemCaseSensitive(listed, "content") : NULL;
+        if (!cJSON_IsString(pem) || !isUsable(pem->valuestring)) {
+            continue;
+        }
+        if (isFirstUsable) {
+            char *copy = starkcoreStrdup(pem->valuestring);
+            if (copy == NULL) {
+                clearCached(client);
+                return STARKCORE_ERROR_MEMORY;
+            }
+            free(replaceCached(client, copy));
+            isFirstUsable = 0;
+        }
+        if (isValid(pem->valuestring, content, contentLength, signature)) {
+            *matched = 1;
+            return STARKCORE_OK;
+        }
+    }
+    if (isFirstUsable) {
+        clearCached(client);
+    }
+    return STARKCORE_OK;
+}
+
 int starkcore_parse_verify(const starkcore_client *client, const char *content, size_t content_len,
                            const char *signature_base64, starkcore_errors **errors)
 {
     starkecdsa_signature *parsed = NULL;
+    starkcore_json *json = NULL;
+    const cJSON *keys;
     char *pem = NULL;
+    int present = 0;
+    int matched = 0;
     int status;
 
     if (client == NULL || content == NULL || signature_base64 == NULL) {
@@ -135,24 +205,31 @@ int starkcore_parse_verify(const starkcore_client *client, const char *content, 
     }
     starkecdsa_signature_free(parsed);
 
-    status = starkcore_parse_public_key(client, 0, &pem, errors);
-    if (status != STARKCORE_OK) {
-        return status;
+    pem = copyCached(client, &present);
+    if (present && pem == NULL) {
+        return STARKCORE_ERROR_MEMORY;
     }
-    if (isValid(pem, content, content_len, signature_base64)) {
-        free(pem);
+    matched = present && isValid(pem, content, content_len, signature_base64);
+    free(pem);
+    if (matched) {
         return STARKCORE_OK;
     }
-    free(pem);
-    pem = NULL;
 
-    status = starkcore_parse_public_key(client, 1, &pem, errors);
+    status = fetchPublicKeys(client, &json, errors);
     if (status != STARKCORE_OK) {
         return status;
     }
-    status = isValid(pem, content, content_len, signature_base64) ? STARKCORE_OK : STARKCORE_ERROR_SIGNATURE;
-    free(pem);
-    return status;
+    keys = cJSON_GetObjectItemCaseSensitive(STARKCORE_TO_CJSON(json), "publicKeys");
+    if (!cJSON_IsArray(keys)) {
+        starkcore_json_free(json);
+        return STARKCORE_ERROR_MISSING_KEY;
+    }
+    status = verifyAgainstListed(client, keys, content, content_len, signature_base64, &matched);
+    starkcore_json_free(json);
+    if (status != STARKCORE_OK) {
+        return status;
+    }
+    return matched ? STARKCORE_OK : STARKCORE_ERROR_SIGNATURE;
 }
 
 int starkcore_parse_and_verify(const starkcore_client *client, const char *content, size_t content_len,

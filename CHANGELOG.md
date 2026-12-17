@@ -35,6 +35,10 @@ Given a version number MAJOR.MINOR.PATCH, increment:
   does not accept it, the failure appears on the first request instead.
   core-python's `check_private_key` still demands secp256k1, so the C SDK
   leads here.
+### Fixed
+- Webhook verification accepts a signature from any key `/public-key` lists, not only the newest, so
+  events signed with the old key still verify during a Stark key rotation. A key that is no longer
+  listed stops being trusted, and a response without `publicKeys` is an error instead of an invalid signature.
 
 ## [0.1.1] - 2026-09-18
 ### Fixed

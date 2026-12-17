@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "starkcore.h"
+#include "starkecdsa.h"
 
 static int passed;
 static int failed;
@@ -747,6 +748,166 @@ static void testStream(void)
     starkcore_user_free(project);
 }
 
+/* -------------------------------------- verify against every listed key */
+
+/* GET /public-key?limit=10 as the fake API answers it: the given PEMs, newest first. */
+static void buildKeysReply(char *out, size_t capacity, const char *const *pems, int count)
+{
+    starkcore_json *reply = NULL;
+    starkcore_json *keys = NULL;
+    char *text = NULL;
+    size_t length = 0;
+    int index;
+    starkcore_json_new_object(&reply);
+    starkcore_json_new_array(&keys);
+    for (index = 0; index < count; index++) {
+        starkcore_json *key = NULL;
+        starkcore_json_new_object(&key);
+        starkcore_json_set_string(key, "content", pems[index]);
+        starkcore_json_append(keys, key);
+    }
+    starkcore_json_set_json(reply, "publicKeys", keys);
+    starkcore_json_print(reply, &text, &length);
+    snprintf(out, capacity, "%s", text);
+    starkcore_free(text);
+    starkcore_json_free(reply);
+}
+
+static void newKeyPair(char **privateOut, char **publicOut)
+{
+    starkecdsa_private_key *key = NULL;
+    starkecdsa_public_key *publicKey = NULL;
+    starkecdsa_private_key_new(&key);
+    starkecdsa_private_key_public_key(key, &publicKey);
+    starkecdsa_private_key_to_pem(key, privateOut);
+    starkecdsa_public_key_to_pem(publicKey, publicOut);
+    starkecdsa_public_key_free(publicKey);
+    starkecdsa_private_key_free(key);
+}
+
+static char *signWithPem(const char *pem, const char *text)
+{
+    starkcore_user *signer = NULL;
+    char *signature = NULL;
+    starkcore_project_new("1", STARKCORE_ENVIRONMENT_SANDBOX, pem, &signer);
+    starkcore_auth_sign(signer, text, strlen(text), &signature);
+    starkcore_user_free(signer);
+    return signature;
+}
+
+static int verifyText(const starkcore_client *client, const char *text, const char *signature)
+{
+    starkcore_errors *errors = NULL;
+    return starkcore_parse_verify(client, text, strlen(text), signature, &errors);
+}
+
+static void testParseEveryKey(void)
+{
+    static const char text[] = "{\"event\": {\"id\": \"1\"}}";
+    FakeTransport fake;
+    starkcore_user *project = NULL;
+    starkcore_client *client = NULL;
+    char reply[4096];
+    char *pem = NULL;
+    char *privateTwo = NULL;
+    char *publicTwo = NULL;
+    char *privateThree = NULL;
+    char *publicThree = NULL;
+    char *signatureOne;
+    char *signatureTwo;
+    char *signatureThree;
+    const char *all[3];
+    const char *onlyTwo[1];
+    const char *onlyOne[1];
+    const char *junkThenTwo[2];
+    starkcore_errors *errors = NULL;
+    int callsBefore;
+
+    startGroup("Inbound verification against every listed public key");
+    newKeyPair(&privateTwo, &publicTwo);
+    newKeyPair(&privateThree, &publicThree);
+    signatureOne = signWithFixtureKey(text);
+    signatureTwo = signWithPem(privateTwo, text);
+    signatureThree = signWithPem(privateThree, text);
+    all[0] = publicPem; all[1] = publicTwo; all[2] = publicThree;
+    onlyTwo[0] = publicTwo;
+    onlyOne[0] = publicPem;
+    junkThenTwo[0] = "not a pem"; junkThenTwo[1] = publicTwo;
+    starkcore_project_new("5656565656565656", STARKCORE_ENVIRONMENT_SANDBOX, privatePem, &project);
+
+    /* a rotation lists the new and the old key: a signature from any of them verifies, one fetch */
+    buildKeysReply(reply, sizeof(reply), all, 3);
+    memset(&fake, 0, sizeof(fake));
+    fake.status = 200;
+    fake.reply = reply;
+    starkcore_client_new(STARKCORE_HOST_BANK, "2.35.0", project, &client);
+    starkcore_client_set_transport(client, fakeTransport, &fake);
+    check("a signature from the 3rd listed key is accepted with one fetch of limit=10",
+          verifyText(client, text, signatureThree) == STARKCORE_OK && fake.calls == 1 && strstr(fake.url, "limit=10") != NULL, fake.url);
+    check("the newest listed key was cached: its signature verifies with no fetch",
+          verifyText(client, text, signatureOne) == STARKCORE_OK && fake.calls == 1, NULL);
+    check("a signature from the 2nd listed key is accepted with one more fetch",
+          verifyText(client, text, signatureTwo) == STARKCORE_OK && fake.calls == 2, NULL);
+    check("a tampered content is rejected against every listed key",
+          verifyText(client, "{\"event\": {\"id\": \"2\"}}", signatureTwo) == STARKCORE_ERROR_SIGNATURE && fake.calls == 3, NULL);
+    check("the first listed key is what the cache holds",
+          starkcore_parse_public_key(client, 0, &pem, &errors) == STARKCORE_OK && equalStrings(pem, publicPem) && fake.calls == 3, NULL);
+    starkcore_free(pem); pem = NULL;
+    starkcore_client_free(client);
+
+    /* a stale cache is refetched and replaced by the first listed key */
+    buildKeysReply(reply, sizeof(reply), onlyTwo, 1);
+    starkcore_client_new(STARKCORE_HOST_BANK, "2.35.0", project, &client);
+    starkcore_client_set_transport(client, fakeTransport, &fake);
+    verifyText(client, text, signatureTwo);
+    buildKeysReply(reply, sizeof(reply), onlyOne, 1);
+    callsBefore = fake.calls;
+    check("a signature the stale cache rejects is refetched and accepted",
+          verifyText(client, text, signatureOne) == STARKCORE_OK && fake.calls == callsBefore + 1, NULL);
+    check("the stale key was replaced by the first listed one: no fetch for it now",
+          verifyText(client, text, signatureOne) == STARKCORE_OK && fake.calls == callsBefore + 1, NULL);
+    check("a key /public-key no longer lists is rejected after the refetch",
+          verifyText(client, text, signatureTwo) == STARKCORE_ERROR_SIGNATURE && fake.calls == callsBefore + 2, NULL);
+
+    /* a list with no usable key drops the cache */
+    buildKeysReply(reply, sizeof(reply), onlyOne, 0);
+    callsBefore = fake.calls;
+    check("an empty list rejects the signature after exactly one fetch",
+          verifyText(client, text, signatureTwo) == STARKCORE_ERROR_SIGNATURE && fake.calls == callsBefore + 1, NULL);
+    buildKeysReply(reply, sizeof(reply), onlyOne, 1);
+    callsBefore = fake.calls;
+    check("and dropped the cache: the next verify has to fetch again",
+          verifyText(client, text, signatureOne) == STARKCORE_OK && fake.calls == callsBefore + 1, NULL);
+
+    /* a listed entry that does not parse is skipped, not fatal */
+    buildKeysReply(reply, sizeof(reply), junkThenTwo, 2);
+    starkcore_client_cache_clear(client);
+    callsBefore = fake.calls;
+    check("an unusable listed key is skipped and the next one verifies",
+          verifyText(client, text, signatureTwo) == STARKCORE_OK, NULL);
+    check("and the first usable key is the one cached",
+          starkcore_parse_public_key(client, 0, &pem, &errors) == STARKCORE_OK && equalStrings(pem, publicTwo)
+          && fake.calls == callsBefore + 1, NULL);
+    starkcore_free(pem); pem = NULL;
+
+    /* a malformed answer is an error, never "invalid signature" */
+    fake.reply = "{}";
+    starkcore_client_cache_clear(client);
+    check("a response without publicKeys is an error", verifyText(client, text, signatureOne) == STARKCORE_ERROR_MISSING_KEY, NULL);
+    fake.reply = "{\"publicKeys\": \"x\"}";
+    check("a publicKeys that is not a list is an error", verifyText(client, text, signatureOne) == STARKCORE_ERROR_MISSING_KEY, NULL);
+
+    starkcore_client_free(client);
+    starkcore_user_free(project);
+    starkcore_free(signatureOne);
+    starkcore_free(signatureTwo);
+    starkcore_free(signatureThree);
+    starkecdsa_free(privateTwo);
+    starkecdsa_free(publicTwo);
+    starkecdsa_free(privateThree);
+    starkecdsa_free(publicThree);
+}
+
 static void testParse(void)
 {
     FakeTransport fake;
@@ -771,7 +932,8 @@ static void testParse(void)
 
     check("public key is fetched from /public-key?limit=1 and unwrapped",
           starkcore_parse_public_key(client, 0, &pem, &errors) == STARKCORE_OK && equalStrings(pem, publicPem)
-          && strstr(fake.url, "public-key") != NULL && strstr(fake.url, "limit=1") != NULL, fake.url);
+          && strstr(fake.url, "public-key") != NULL && strstr(fake.url, "limit=1") != NULL
+          && strstr(fake.url, "limit=10") == NULL, fake.url);
     check("python emits the double slash here: /v2//public-key", strstr(fake.url, "/v2//public-key") != NULL, fake.url);
     starkcore_free(pem); pem = NULL;
 
@@ -2101,6 +2263,7 @@ int main(void)
     testStream();
     testPaginationTranscripts();
     testParse();
+    testParseEveryKey();
     testUtf8();
     testJson();
     testDates();
