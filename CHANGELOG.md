@@ -13,6 +13,28 @@ Given a version number MAJOR.MINOR.PATCH, increment:
 
 
 ## [Unreleased]
+### Added
+- prime256v1 and secp384r1 private keys, through ecdsa-c 0.2.0. The SDK loads
+  such keys and signs requests with them (SHA-256 on prime256v1, SHA-384 on
+  secp384r1); whether the Stark API accepts a request signed with them is
+  decided by the API.
+### Changed
+- `starkcore_auth_verify` and webhook verification accept a Stark public key on
+  prime256v1 or secp384r1 (SHA-256 / SHA-384), so verification keeps working if
+  the API's key moves to one of those curves.
+- **Breaking:** requires ecdsa-c 0.2.0 and OpenSSL libcrypto 3.0 or later for
+  every user, secp256k1-only ones included; link with `-lcrypto`. Debian 11,
+  RHEL 8 and Amazon Linux 2 ship OpenSSL 1.1.1 and are no longer supported
+  without a separate OpenSSL 3 install (OPENSSL_PREFIX).
+- `starkcore.pc` lists `-lstarkecdsa -lsecp256k1 -lcrypto` in `Libs.private`.
+- macOS shared libraries are linked with `-headerpad_max_install_names`.
+- The private key error message says only SEC1 "BEGIN EC PRIVATE KEY" is
+  accepted; `openssl genpkey` writes PKCS#8, which is rejected.
+- A prime256v1 or secp384r1 key is no longer rejected by
+  `starkcore_check_private_key` or when the user is constructed; if the API
+  does not accept it, the failure appears on the first request instead.
+  core-python's `check_private_key` still demands secp256k1, so the C SDK
+  leads here.
 
 ## [0.1.1] - 2026-09-18
 ### Fixed

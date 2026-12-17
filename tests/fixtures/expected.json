@@ -1,7 +1,7 @@
 {
  "_generator": {
   "core_python_version": "0.7.0",
-  "ecdsa_python_version": "2.3.1",
+  "ecdsa_python_version": "3.0.0",
   "indent": 1,
   "python_version": "3.12.14",
   "script": "tests/tools/generateExpected.py",
@@ -97,7 +97,7 @@
   "body": "{\"amount\": 100, \"name\": \"Jon\"}",
   "empty_body_message": "project/5656565656565656:1700000000.123456:",
   "message": "project/5656565656565656:1700000000.123456:{\"amount\": 100, \"name\": \"Jon\"}",
-  "signature": "MEQCIBymD2BokJD+2i8aaGdhI/hBactNbKOyIUUn1il4Z2wSAiB8PnE6G8cA0I3xXZL27uoZFUK9+GqDhqgNR7g83X0zzw=="
+  "signature": "MEQCIDD73EkJwBZTGM/RIBlhek3Co+PxacTqy3KYeRsQVYP6AiAFIlq90GT5zg8kyI9Jwc7iSxPqN8guSI02HqyFmBfpPQ=="
  },
  "case": {
   "camel_to_kebab": {
@@ -190,6 +190,18 @@
    }
   }
  ],
+ "curves": {
+  "prime256v1": {
+   "hash": "sha256",
+   "message": "{\"event\": {\"id\": \"42\"}}",
+   "signature": "MEQCIGLgKAjuEmAUE8kWnjwNFT28m+y/nvfB70yDEZce7nH5AiBmQzuR/JMr9QmmON98mbG5ZduiPmCPk+jnnySu75vF5g=="
+  },
+  "secp384r1": {
+   "hash": "sha384",
+   "message": "{\"event\": {\"id\": \"42\"}}",
+   "signature": "MGUCMQCyPT67yymGLCZdoPtg4n2fHaTcurdrSleHJoK5yigBP0CZAalxTP1sgJ+r2ZnN+fcCMBvIuTFjBX9UI98MVbkHXB/bWCTsEjLzXN88Fdzm+pgFU1GfzfbzIa5Q5BocDBfeKg=="
+  }
+ },
  "normalized": [
   {
    "content": "{\"event\": {\"id\": \"1\", \"log\": {\"type\": \"created\"}}, \"b\": 2}",

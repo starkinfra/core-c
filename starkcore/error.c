@@ -18,7 +18,7 @@ const char *starkcore_strerror(int code)
     case STARKCORE_ERROR_LANGUAGE:
         return "language must be one from en-US, pt-BR";
     case STARKCORE_ERROR_PRIVATE_KEY:
-        return "private key must be a valid secp256k1 ECDSA string in pem format";
+        return "private key must be a valid ECDSA string in SEC1 pem format (BEGIN EC PRIVATE KEY; PKCS#8 BEGIN PRIVATE KEY is not accepted), on secp256k1, prime256v1 or secp384r1";
     case STARKCORE_ERROR_USER:
         return "a user is required to access our API";
     case STARKCORE_ERROR_NO_TRANSPORT:

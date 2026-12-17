@@ -32,6 +32,7 @@ Out of scope here, but please do report them upstream:
 
 - libsecp256k1 — https://github.com/bitcoin-core/secp256k1/security
 - cJSON — https://github.com/DaveGamble/cJSON/security
+- OpenSSL — https://openssl-library.org/policies/general/security-policy/
 - libcurl — https://curl.se/docs/security.html
 - `ecdsa-c` itself — https://github.com/starkbank/ecdsa-c
 
