@@ -27,7 +27,7 @@ env:
   # interpreter that produced it, so the patch version is pinned too.
   GENERATOR_PYTHON: "3.12.14"
   CORE_PYTHON_VERSION: "0.7.0"
-  ECDSA_PYTHON_VERSION: "2.3.1"
+  ECDSA_PYTHON_VERSION: "3.0.0"
 
 jobs:
   build:

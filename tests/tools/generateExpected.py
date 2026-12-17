@@ -131,6 +131,12 @@ NORMALIZED_INPUTS = [
 PYTHON_DUMPS_PAYLOAD = {"amount": 100, "name": "Jon", "tags": ["a", "b"], "nested": {"x": 1.5}}
 SIGNED_BODY_PAYLOAD = {"amount": 100, "name": "Jon"}
 
+CURVE_FIXTURES = [
+    ("prime256v1", "p256PrivateKey.pem", "p256PublicKey.pem"),
+    ("secp384r1", "p384PrivateKey.pem", "p384PublicKey.pem"),
+]
+CURVE_MESSAGE = '{"event": {"id": "42"}}'
+
 ACCESS_TIME = "1700000000.123456"
 PROJECT_ID = "5656565656565656"
 
@@ -270,20 +276,46 @@ def authSection(pem):
     }
 
 
-def keepOrMintSignature(message, pem):
+def keepOrMintSignature(message, pem, existing=None, publicPem=None):
     """The committed signature if ecdsa-python still accepts it, else a fresh one.
 
     Hedged RFC 6979 means Ecdsa.sign is not reproducible, so re-signing on every
     run would make the fixture unstable; verifying instead proves the committed
     bytes are a genuine ecdsa-python signature over this exact message.
     """
-    existing = currentFixture().get("auth", {}).get("signature")
-    if existing:
+    if existing is None:
+        existing = currentFixture().get("auth", {}).get("signature")
+    if publicPem is None:
         publicPem = readFixture("publicKey.pem")
+    if existing:
         if Ecdsa.verify(message=message, signature=Signature.fromBase64(existing),
                         publicKey=PublicKey.fromPem(publicPem)):
             return existing
     return Ecdsa.sign(message=message, privateKey=PrivateKey.fromPem(pem)).toBase64()
+
+
+def curvesSection():
+    """ecdsa-python 3.0.0 signatures on the curves core-c accepts besides secp256k1.
+
+    Ecdsa.sign picks the hash from the key's curve (SHA-256, or SHA-384 on
+    secp384r1), so a signature here verifies in core-c only if core-c picks the
+    same one. The keep-or-mint rule of keepOrMintSignature applies per curve.
+    """
+    committed = currentFixture().get("curves", {})
+    section = {}
+    for name, privateName, publicName in CURVE_FIXTURES:
+        publicPem = readFixture(publicName)
+        section[name] = {
+            "hash": "sha384" if name == "secp384r1" else "sha256",
+            "message": CURVE_MESSAGE,
+            "signature": keepOrMintSignature(
+                message=CURVE_MESSAGE,
+                pem=readFixture(privateName),
+                existing=committed.get(name, {}).get("signature"),
+                publicPem=publicPem,
+            ),
+        }
+    return section
 
 
 def currentFixture():
@@ -399,6 +431,7 @@ def build():
         "cast": castSection(),
         "access_ids": accessIdsSection(pem),
         "auth": authSection(pem),
+        "curves": curvesSection(),
         "python_dumps": pythonDumpsSection(),
         "normalized": normalizedSection(),
         "pagination": paginationSection(pem),

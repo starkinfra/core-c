@@ -1928,6 +1928,117 @@ static void testCrossCurveVerify(void)
     free(p384Public);
 }
 
+/* ecdsa-python 3.0.0 signed these (tests/tools/generateExpected.py): core-c, the
+   API-side library's counterpart, must accept them and refuse a changed message. */
+static void checkPythonCurveVector(const char *curve, const char *publicName)
+{
+    char name[128];
+    const starkcore_json *vector = goldenAt("curves", curve);
+    const char *message = starkcore_json_string(starkcore_json_get(vector, "message"));
+    const char *signature = starkcore_json_string(starkcore_json_get(vector, "signature"));
+    char *publicKey = readFile(publicName, NULL);
+
+    snprintf(name, sizeof(name), "%s: an ecdsa-python 3.0.0 signature verifies", curve);
+    check(name, message != NULL && signature != NULL && publicKey != NULL
+          && starkcore_auth_verify(publicKey, message, strlen(message), signature) == STARKCORE_OK, NULL);
+    snprintf(name, sizeof(name), "%s: the ecdsa-python signature fails over a changed message", curve);
+    check(name, message != NULL && signature != NULL && publicKey != NULL
+          && starkcore_auth_verify(publicKey, "tampered", 8, signature) == STARKCORE_ERROR_SIGNATURE, NULL);
+    free(publicKey);
+}
+
+/* openssl genpkey writes PKCS#8 ("BEGIN PRIVATE KEY"), which ecdsa-c does not
+   read; the user must get the private key error, not a crash or a wrong curve. */
+static void checkPkcs8Rejected(const char *label, const char *privateName)
+{
+    char name[128];
+    char *pem = readFile(privateName, NULL);
+    starkcore_user *user = NULL;
+
+    snprintf(name, sizeof(name), "%s: a PKCS#8 key is a PRIVATE_KEY error in check_private_key", label);
+    check(name, pem != NULL && strstr(pem, "BEGIN PRIVATE KEY") != NULL
+          && starkcore_check_private_key(pem) == STARKCORE_ERROR_PRIVATE_KEY, NULL);
+    snprintf(name, sizeof(name), "%s: a PKCS#8 key is a PRIVATE_KEY error at construction", label);
+    check(name, pem != NULL && starkcore_project_new("1", STARKCORE_ENVIRONMENT_SANDBOX, pem, &user) == STARKCORE_ERROR_PRIVATE_KEY
+          && user == NULL, NULL);
+    free(pem);
+}
+
+/* A Stark key that moves from secp256k1 to P-384 while the client holds the old
+   one: parse.c's first attempt fails against the cached secp256k1 key, the
+   refresh fetches the P-384 key, and the second attempt accepts. */
+static void testStarkKeyRotation(void)
+{
+    const char *text = "{\"event\": {\"id\": \"42\"}}";
+    char *p384Private = readFile("p384PrivateKey.pem", NULL);
+    char *p384Public = readFile("p384PublicKey.pem", NULL);
+    starkcore_user *signer = NULL;
+    starkcore_user *project = NULL;
+    starkcore_client *client = NULL;
+    starkcore_errors *errors = NULL;
+    FakeTransport fake;
+    char oldReply[1024];
+    char newReply[1024];
+    const char *replies[2];
+    char *signature = NULL;
+    char *cached = NULL;
+
+    if (p384Private == NULL || p384Public == NULL) {
+        check("rotation: p384 fixtures are readable", 0, NULL);
+        free(p384Private);
+        free(p384Public);
+        return;
+    }
+    check("rotation: the P-384 signer is built and signs",
+          starkcore_project_new("1", STARKCORE_ENVIRONMENT_SANDBOX, p384Private, &signer) == STARKCORE_OK
+          && starkcore_auth_sign(signer, text, strlen(text), &signature) == STARKCORE_OK, NULL);
+    buildKeyReplyFor(publicPem, oldReply, sizeof(oldReply));
+    buildKeyReplyFor(p384Public, newReply, sizeof(newReply));
+    replies[0] = oldReply;
+    replies[1] = newReply;
+    memset(&fake, 0, sizeof(fake));
+    fake.status = 200;
+    fake.replies = replies;
+    fake.replyCount = 2;
+    starkcore_project_new("5656565656565656", STARKCORE_ENVIRONMENT_SANDBOX, privatePem, &project);
+    starkcore_client_new(STARKCORE_HOST_BANK, "2.35.0", project, &client);
+    starkcore_client_set_transport(client, fakeTransport, &fake);
+
+    check("rotation: the cache is filled with the old secp256k1 key",
+          signature != NULL && starkcore_parse_public_key(client, 0, &cached, &errors) == STARKCORE_OK && fake.calls == 1, NULL);
+    free(cached);
+    starkcore_errors_free(errors);
+    errors = NULL;
+    check("rotation: a P-384 signature is accepted after one refresh to the new key",
+          signature != NULL && starkcore_parse_verify(client, text, strlen(text), signature, &errors) == STARKCORE_OK
+          && fake.calls == 2, NULL);
+
+    starkcore_errors_free(errors);
+    starkcore_client_free(client);
+    starkcore_user_free(project);
+    starkcore_user_free(signer);
+    starkcore_free(signature);
+    free(p384Private);
+    free(p384Public);
+}
+
+/* P-256 against secp256k1, both directions: SIGNATURE, as for P-384. */
+static void testP256CrossCurve(void)
+{
+    const starkcore_json *auth = goldenAt("auth", NULL);
+    const char *content = starkcore_json_string(starkcore_json_get(auth, "message"));
+    const char *k1Signature = starkcore_json_string(starkcore_json_get(auth, "signature"));
+    const char *p256Signature = starkcore_json_string(starkcore_json_get(goldenAt("curves", "prime256v1"), "signature"));
+    const char *p256Message = starkcore_json_string(starkcore_json_get(goldenAt("curves", "prime256v1"), "message"));
+    char *p256Public = readFile("p256PublicKey.pem", NULL);
+
+    check("cross-curve P-256 (a): a secp256k1 signature against a P-256 public key is a SIGNATURE error",
+          p256Public != NULL && starkcore_auth_verify(p256Public, content, strlen(content), k1Signature) == STARKCORE_ERROR_SIGNATURE, NULL);
+    check("cross-curve P-256 (b): a P-256 signature against a secp256k1 public key is a SIGNATURE error",
+          p256Signature != NULL && starkcore_auth_verify(publicPem, p256Message, strlen(p256Message), p256Signature) == STARKCORE_ERROR_SIGNATURE, NULL);
+    free(p256Public);
+}
+
 static void testCurves(void)
 {
     char *unsupported = readFile("secp521r1PrivateKey.pem", NULL);
@@ -1939,6 +2050,12 @@ static void testCurves(void)
     checkOpenSslSignature("secp384r1", "p384PublicKey.pem", "p384SignatureDer.txt");
     checkOpenSslSignature("prime256v1", "p256PublicKey.pem", "p256SignatureDer.txt");
     testCrossCurveVerify();
+    testP256CrossCurve();
+    testStarkKeyRotation();
+    checkPythonCurveVector("prime256v1", "p256PublicKey.pem");
+    checkPythonCurveVector("secp384r1", "p384PublicKey.pem");
+    checkPkcs8Rejected("prime256v1", "p256Pkcs8PrivateKey.pem");
+    checkPkcs8Rejected("secp384r1", "p384Pkcs8PrivateKey.pem");
     check("secp521r1 is rejected by check_private_key",
           unsupported != NULL && starkcore_check_private_key(unsupported) == STARKCORE_ERROR_PRIVATE_KEY, NULL);
     check("secp521r1 is rejected at construction",

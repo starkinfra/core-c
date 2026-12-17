@@ -60,7 +60,15 @@ REQUIRED_CFLAGS = -std=c99 -pedantic -Wall -Wextra -Wshadow -Wconversion -Wstric
           -fvisibility=hidden -fPIC -MMD -MP
 ALL_CFLAGS = $(REQUIRED_CFLAGS) $(CFLAGS)
 CPPFLAGS += -Iinclude -Istarkcore -Ivendor -I$(ECDSA_PREFIX)/include -I$(SECP256K1_PREFIX)/include
-LDFLAGS += -L$(SECP256K1_PREFIX)/lib -L$(OPENSSL_PREFIX)/lib
+# OpenSSL first: a libcrypto beside libsecp256k1 (a plain /usr/local keeps them
+# together) must not shadow the one OPENSSL_PREFIX names.
+# clean and uninstall build nothing, so they must work without OpenSSL.
+ifneq ($(filter-out clean uninstall,$(or $(MAKECMDGOALS),all)),)
+ifeq ($(strip $(OPENSSL_PREFIX)),)
+$(error OPENSSL_PREFIX is empty: openssl/evp.h was not found under any default prefix; install OpenSSL 3.0 or later or set OPENSSL_PREFIX)
+endif
+endif
+LDFLAGS += -L$(OPENSSL_PREFIX)/lib -L$(SECP256K1_PREFIX)/lib
 LDLIBS += $(ECDSA_LIB) -lsecp256k1 -lcrypto
 
 SOURCES = \
@@ -112,18 +120,20 @@ ifeq ($(UNAME),Darwin)
   CURL_SHARED_NAME = libstarkcore_curl.dylib
   SHARED_FLAGS = -dynamiclib -install_name @rpath/$(SHARED_NAME) \
                  -current_version $(VERSION) -compatibility_version $(ABI_VERSION) \
-                 -Wl,-exported_symbols_list,exports.txt
+                 -Wl,-exported_symbols_list,exports.txt -Wl,-headerpad_max_install_names
   CURL_SHARED_FLAGS = -dynamiclib -install_name @rpath/$(CURL_SHARED_NAME) \
                  -current_version $(VERSION) -compatibility_version $(ABI_VERSION) \
-                 -Wl,-exported_symbols_list,exports.curl.txt
+                 -Wl,-exported_symbols_list,exports.curl.txt -Wl,-headerpad_max_install_names
 else
   SHARED_NAME = libstarkcore.so.$(ABI_VERSION)
   CURL_SHARED_NAME = libstarkcore_curl.so.$(ABI_VERSION)
   SHARED_FLAGS = -shared -Wl,-soname,$(SHARED_NAME) -Wl,--version-script,exports.map -Wl,--exclude-libs,ALL
   CURL_SHARED_FLAGS = -shared -Wl,-soname,$(CURL_SHARED_NAME) -Wl,--version-script,exports.curl.map -Wl,--exclude-libs,ALL
   # libstarkecdsa's curve.o references pthread_once, which lived only in
-  # libpthread.so.0 before glibc 2.34; without this the link fails on Debian 11,
-  # RHEL 8 and Amazon Linux 2.
+  # libpthread.so.0 before glibc 2.34; without this the link fails on older
+  # glibc. Those distributions (Debian 11, RHEL 8, Amazon Linux 2) also ship
+  # OpenSSL 1.1.1, which core-c no longer supports: they need an OpenSSL 3.0
+  # install pointed at by OPENSSL_PREFIX.
   LDLIBS += -pthread
 endif
 
@@ -218,7 +228,7 @@ fuzz-replay: $(SOURCES) $(VENDOR_SOURCES)
 	./tests/fuzz/replay tests/fuzz/corpus
 
 starkcore.pc: include/starkcore.h Makefile
-	printf 'prefix=%s\nexec_prefix=$${prefix}\nlibdir=%s\nincludedir=%s\n\nName: starkcore\nDescription: Request signing, REST and webhook verification for the Stark APIs\nVersion: %s\nLibs: -L$${libdir} -lstarkcore\nCflags: -I$${includedir}\n' \
+	printf 'prefix=%s\nexec_prefix=$${prefix}\nlibdir=%s\nincludedir=%s\n\nName: starkcore\nDescription: Request signing, REST and webhook verification for the Stark APIs\nVersion: %s\nLibs: -L$${libdir} -lstarkcore\nLibs.private: -lstarkecdsa -lsecp256k1 -lcrypto\nCflags: -I$${includedir}\n' \
 		"$(PREFIX)" "$(LIBDIR)" "$(INCLUDEDIR)" "$(VERSION)" > $@
 
 # The unversioned name is what DllImport("starkcore"), ctypes.util.find_library
