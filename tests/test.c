@@ -1673,6 +1673,91 @@ static void testClientSwitches(void)
     starkcore_user_free(project);
 }
 
+static void testApiClient(void)
+{
+    FakeTransport fake;
+    starkcore_user *project = NULL;
+    starkcore_user *apiClient = NULL;
+    starkcore_user *apiClientEmpty = NULL;
+    starkcore_user *apiClientWs = NULL;
+    starkcore_user *replaced = NULL;
+    starkcore_user *replacedAgain = NULL;
+    starkcore_user *rejected = NULL;
+    starkcore_client *client = NULL;
+    starkcore_json *entity = NULL;
+    starkcore_errors *errors = NULL;
+    char *apiClientPem = NULL;
+    char *apiClientPublicPem = NULL;
+    char message[256];
+
+    startGroup("ApiClient user");
+    newKeyPair(&apiClientPem, &apiClientPublicPem);
+    starkcore_project_new("5656565656565656", STARKCORE_ENVIRONMENT_SANDBOX, privatePem, &project);
+
+    check("api client", starkcore_api_client_new("1234", STARKCORE_ENVIRONMENT_SANDBOX, apiClientPem, NULL, &apiClient) == STARKCORE_OK
+          && equalStrings(starkcore_user_access_id(apiClient), "api-client/1234"),
+          starkcore_user_access_id(apiClient));
+    check("api client with an empty workspace", starkcore_api_client_new("1234", STARKCORE_ENVIRONMENT_SANDBOX, apiClientPem, "", &apiClientEmpty) == STARKCORE_OK
+          && equalStrings(starkcore_user_access_id(apiClientEmpty), "api-client/1234"),
+          starkcore_user_access_id(apiClientEmpty));
+    check("api client with workspace", starkcore_api_client_new("1234", STARKCORE_ENVIRONMENT_SANDBOX, apiClientPem, "9999", &apiClientWs) == STARKCORE_OK
+          && equalStrings(starkcore_user_access_id(apiClientWs), "api-client/1234/workspace/9999"),
+          starkcore_user_access_id(apiClientWs));
+
+    check("api client replace leaves the original untouched",
+          starkcore_api_client_replace(apiClient, "9999", &replaced) == STARKCORE_OK
+          && equalStrings(starkcore_user_access_id(replaced), "api-client/1234/workspace/9999")
+          && starkcore_user_environment(replaced) == STARKCORE_ENVIRONMENT_SANDBOX
+          && equalStrings(starkcore_user_access_id(apiClient), "api-client/1234")
+          && starkcore_api_client_replace(replaced, "8888", &replacedAgain) == STARKCORE_OK
+          && equalStrings(starkcore_user_access_id(replacedAgain), "api-client/1234/workspace/8888"), NULL);
+    check("replace rejects a user of another type",
+          starkcore_api_client_replace(NULL, "9999", &rejected) == STARKCORE_ERROR_ARGUMENT
+          && starkcore_api_client_replace(project, "9999", &rejected) == STARKCORE_ERROR_ARGUMENT
+          && starkcore_organization_replace(apiClient, "9999", &rejected) == STARKCORE_ERROR_ARGUMENT
+          && rejected == NULL, NULL);
+    check("api client rejects a bad id, pem or environment at construction",
+          starkcore_api_client_new("", STARKCORE_ENVIRONMENT_SANDBOX, apiClientPem, NULL, &rejected) == STARKCORE_ERROR_ARGUMENT
+          && starkcore_api_client_new("1234", STARKCORE_ENVIRONMENT_SANDBOX, "not a pem", NULL, &rejected) == STARKCORE_ERROR_PRIVATE_KEY
+          && starkcore_api_client_new("1234", 99, apiClientPem, NULL, &rejected) == STARKCORE_ERROR_ENVIRONMENT
+          && rejected == NULL, NULL);
+
+    memset(&fake, 0, sizeof(fake));
+    fake.status = 200;
+    fake.reply = "{\"transfer\": {\"id\": \"1\"}}";
+    /* signs with the replaced user, so the key it carried over is checked too */
+    starkcore_client_new(STARKCORE_HOST_BANK, "2.35.0", replaced, &client);
+    starkcore_client_set_transport(client, fakeTransport, &fake);
+    starkcore_rest_get_id(client, "Transfer", "1", NULL, &entity, &errors);
+    snprintf(message, sizeof(message), "api-client/1234/workspace/9999:%s:", fake.accessTime);
+    check("a client built with an api client signs with its access id",
+          equalStrings(fake.accessId, "api-client/1234/workspace/9999")
+          && starkcore_auth_verify(apiClientPublicPem, message, strlen(message), fake.accessSignature) == STARKCORE_OK, fake.accessId);
+    starkcore_json_free(entity); entity = NULL;
+    starkcore_client_free(client); client = NULL;
+
+    starkcore_client_new(STARKCORE_HOST_BANK, "2.35.0", project, &client);
+    starkcore_client_set_transport(client, fakeTransport, &fake);
+    starkcore_rest_get_id(client, "Transfer", "1", NULL, &entity, &errors);
+    starkcore_json_free(entity); entity = NULL;
+    check("set_user accepts an api client",
+          equalStrings(fake.accessId, "project/5656565656565656")
+          && starkcore_client_set_user(client, apiClient) == STARKCORE_OK
+          && starkcore_rest_get_id(client, "Transfer", "1", NULL, &entity, &errors) == STARKCORE_OK
+          && equalStrings(fake.accessId, "api-client/1234"), fake.accessId);
+    starkcore_json_free(entity);
+    starkcore_client_free(client);
+
+    starkcore_user_free(replacedAgain);
+    starkcore_user_free(replaced);
+    starkcore_user_free(apiClientWs);
+    starkcore_user_free(apiClientEmpty);
+    starkcore_user_free(apiClient);
+    starkcore_user_free(project);
+    starkecdsa_free(apiClientPem);
+    starkecdsa_free(apiClientPublicPem);
+}
+
 static void testHeadersAndJsonSetters(void)
 {
     starkcore_headers *headers = NULL;
@@ -2271,6 +2356,7 @@ int main(void)
     testUncast();
     testJsonAppendOwnership();
     testClientSwitches();
+    testApiClient();
     testHeadersAndJsonSetters();
     testRestRemainingShapes();
     testFixtureProvenance();

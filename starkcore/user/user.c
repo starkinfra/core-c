@@ -1,5 +1,5 @@
 /*
- * The four credential types of starkcore/user/. Their one behavioural
+ * The five credential types of starkcore/user/. Their one behavioural
  * difference is the access id (request.py signs and sends it), so it is
  * computed once at construction and stored verbatim.
  */
@@ -35,6 +35,14 @@ static int buildAccessId(starkcore_user *user)
         break;
     case STARKCORE_USER_ORGANIZATION:
         status = starkcoreAppendString(&buffer, &length, &capacity, "organization/");
+        if (status == STARKCORE_OK) { status = starkcoreAppendString(&buffer, &length, &capacity, user->id); }
+        if (status == STARKCORE_OK && !isEmpty(user->workspaceId)) {
+            status = starkcoreAppendString(&buffer, &length, &capacity, "/workspace/");
+            if (status == STARKCORE_OK) { status = starkcoreAppendString(&buffer, &length, &capacity, user->workspaceId); }
+        }
+        break;
+    case STARKCORE_USER_API_CLIENT:
+        status = starkcoreAppendString(&buffer, &length, &capacity, "api-client/");
         if (status == STARKCORE_OK) { status = starkcoreAppendString(&buffer, &length, &capacity, user->id); }
         if (status == STARKCORE_OK && !isEmpty(user->workspaceId)) {
             status = starkcoreAppendString(&buffer, &length, &capacity, "/workspace/");
@@ -139,6 +147,19 @@ int starkcore_organization_replace(const starkcore_user *organization, const cha
         return STARKCORE_ERROR_ARGUMENT;
     }
     return newUser(STARKCORE_USER_ORGANIZATION, organization->id, organization->environment, organization->pem, workspace_id, NULL, out);
+}
+
+int starkcore_api_client_new(const char *id, int environment, const char *private_key_pem, const char *workspace_id, starkcore_user **out)
+{
+    return newUser(STARKCORE_USER_API_CLIENT, id, environment, private_key_pem, workspace_id, NULL, out);
+}
+
+int starkcore_api_client_replace(const starkcore_user *api_client, const char *workspace_id, starkcore_user **out)
+{
+    if (api_client == NULL || api_client->type != STARKCORE_USER_API_CLIENT) {
+        return STARKCORE_ERROR_ARGUMENT;
+    }
+    return newUser(STARKCORE_USER_API_CLIENT, api_client->id, api_client->environment, api_client->pem, workspace_id, NULL, out);
 }
 
 int starkcore_marketplace_app_new(const char *id, int environment, const char *private_key_pem, const char *authorization_id, starkcore_user **out)

@@ -13,6 +13,8 @@ Given a version number MAJOR.MINOR.PATCH, increment:
 
 
 ## [Unreleased]
+### Added
+- ApiClient user
 
 ## [0.2.0] - 2026-12-17
 ### Added
