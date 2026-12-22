@@ -40,6 +40,7 @@ void starkcoreLockRelease(StarkcoreLock *lock);
 #define STARKCORE_USER_ORGANIZATION 1
 #define STARKCORE_USER_MARKETPLACE_APP 2
 #define STARKCORE_USER_PUBLIC 3
+#define STARKCORE_USER_API_CLIENT 4
 
 struct starkcore_user {
     int type;

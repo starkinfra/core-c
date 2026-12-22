@@ -199,6 +199,12 @@ STARKCORE_API int STARKCORE_CALL starkcore_organization_new(const char *id, int 
 STARKCORE_API int STARKCORE_CALL starkcore_organization_replace(const starkcore_user *organization, const char *workspace_id, starkcore_user **out);
 /* New Organization with the same id, environment and key and a different workspace; original untouched. */
 
+STARKCORE_API int STARKCORE_CALL starkcore_api_client_new(const char *id, int environment, const char *private_key_pem, const char *workspace_id, starkcore_user **out);
+/* ApiClient credential, not a starkcore_client; NULL or "" for workspace_id omits the "/workspace/{id}" segment. */
+
+STARKCORE_API int STARKCORE_CALL starkcore_api_client_replace(const starkcore_user *api_client, const char *workspace_id, starkcore_user **out);
+/* New ApiClient with the same id, environment and key and a different workspace; original untouched. */
+
 STARKCORE_API int STARKCORE_CALL starkcore_marketplace_app_new(const char *id, int environment, const char *private_key_pem, const char *authorization_id, starkcore_user **out);
 /* MarketplaceApp credential; a non-empty authorization_id switches the access id to
    "marketplace-app-authorization/{authorization_id}" - the authorization id, not the app id. */
